@@ -14,6 +14,8 @@ tags:
   - "PyMEs"
   - "Puebla"
 featured: false
+cover: "/images/posts/de-6-horas-a-5-minutos-automatizar-cruce-excel-1.jpg"
+coverLabel: "Persona escaneando con un lector una caja con código de barras A004, junto a una laptop con una hoja de Excel de inventario y una tableta con la pantalla Inventario y el mensaje Entrada registrada"
 ---
 
 Hay tareas que todos en la oficina sufren y nadie cuestiona porque "siempre se han hecho así". Una de ellas tomaba alrededor de **6 horas**. Hoy se resuelve en **5 minutos**.
@@ -38,6 +40,8 @@ Cada uno de esos puntos suma minutos, y juntos se convertían en una jornada cas
 La tarea que antes ocupaba alrededor de 6 horas ahora se completa en unos 5 minutos. Para automatizar el cruce, usé PHP para eliminar los caracteres que impedían comparar las celdas y cargué los datos de ambos reportes en tablas SQL. La herramienta reconocía los códigos de producto por su formato, así que podía encontrar la columna correcta aunque cambiara de lugar. Luego usaba esos códigos para identificar qué registros correspondían al mismo producto en los dos reportes.
 
 El caso es de una empresa que administraba equipos móviles, en particular iPads, y que necesitaba cruzar dos reportes de Excel para actualizar su inventario en SAP. Antes, preparar el archivo que se subía a SAP tomaba alrededor de seis horas.
+
+![Laptop con una hoja de cálculo con celdas de colores y, a su lado, una mano sosteniendo un celular con una conversación de mensajería, sobre un escritorio de madera con una taza de talavera y una pluma](/images/posts/de-6-horas-a-5-minutos-automatizar-cruce-excel-2.jpg)
 
 ## Cómo saber si tienes una tarea así
 
