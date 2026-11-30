@@ -53,3 +53,7 @@ Si en tu negocio hay un proceso con Excel que se repite y te hace pensar "esto d
 - La estructura de los archivos cambia y obliga a rehacer fórmulas.
 
 Si reconoces dos o más, probablemente vale la pena revisar ese proceso con calma.
+
+## Del Excel a tu sistema
+
+Si tu equipo ya envía cotizaciones por WhatsApp y las controla en Excel, cuéntame cómo les dan seguimiento. Revisemos qué tendría sentido incluir en una [primera versión de tu sistema](https://pedrorojas.lat/services/).
