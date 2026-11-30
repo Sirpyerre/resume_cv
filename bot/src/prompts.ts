@@ -69,3 +69,41 @@ export const editorUserPrompt = (input: PromptInput) => `Propón los metadatos y
 export const descriptionSystemPrompt = `Reescribes descripciones SEO en español de México. Devuelve una descripción de MÁXIMO 150 caracteres que conserve el sentido y no agregue datos nuevos.`
 export const descriptionUserPrompt = (tooLong: string) =>
   `Acorta esta descripción (tiene ${tooLong.length} caracteres):\n\n${tooLong}`
+
+export function revisionSystemPrompt(): string {
+  return `Eres el editor del blog de Pedro Rojas, desarrollador web en Puebla, México. El autor ya tiene un borrador y quiere modificarlo. Recibes el borrador actual (metadatos en JSON y cuerpo en Markdown), las instrucciones del autor y, a veces, fotos nuevas.
+
+${COMMON_RULES}
+
+REGLAS DE LA REVISIÓN
+- Aplica SOLO los cambios que pide el autor y conserva el resto del texto palabra por palabra. No reescribas lo que no se pidió.
+- Devuelve en body el cuerpo COMPLETO revisado: Markdown sin frontmatter y sin H1, con saltos de línea reales (nunca la secuencia \\n como texto).
+- Las imágenes que ya están en el cuerpo (![...](/images/posts/...)) déjalas donde están, salvo que el autor pida moverlas o quitarlas.
+- Si hay fotos nuevas, colócalas con el marcador {{foto:K}} (K = 1..M, numeración de las fotos NUEVAS) donde el autor indique o donde encajen, una sola vez cada una. photoAlts describe solo las fotos nuevas. coverPhoto es el número de una foto nueva solo si el autor pide que sea la portada; si no, null (se conserva la portada actual).
+- Si el autor no pide cambiar un metadato (título, título SEO, descripción, categorías, etiquetas, coverLabel), devuélvelo exactamente igual.
+- Si el borrador tiene datos pendientes [CONFIRMAR: ...] y el autor te da el dato, reemplaza la marca por el dato; si no, déjala tal cual.`
+}
+
+export function revisionUserPrompt(input: {
+  frontmatter: Record<string, unknown>
+  body: string
+  request: string
+  photoCount: number
+}): string {
+  const { slug: _slug, date: _date, language: _language, featured: _featured, cover: _cover, ...meta } = input.frontmatter
+  return [
+    "Borrador actual",
+    "<metadatos>",
+    JSON.stringify(meta, null, 2),
+    "</metadatos>",
+    "<cuerpo>",
+    input.body.trim(),
+    "</cuerpo>",
+    "",
+    "Cambios pedidos por el autor",
+    `Fotos nuevas: ${input.photoCount}.`,
+    "<material>",
+    input.request || "(sin texto, solo fotos nuevas)",
+    "</material>",
+  ].join("\n")
+}

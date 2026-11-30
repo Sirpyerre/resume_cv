@@ -22,6 +22,18 @@ export type TreeEntry =
 
 export type PullResult = { number: number; url: string; draft: boolean }
 
+export type PullInfo = {
+  number: number
+  state: "open" | "closed"
+  merged: boolean
+  draft: boolean
+  nodeId: string
+  title: string
+  url: string
+  headRef: string
+  baseRef: string
+}
+
 const POST_BRANCH_PREFIX = "post/"
 
 export class GithubClient {
@@ -38,8 +50,9 @@ export class GithubClient {
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const f = this.cfg.fetchImpl ?? fetch
     let res: Response
+    const url = path.startsWith("https://") ? path : `https://api.github.com/repos/${this.cfg.repo}${path}`
     try {
-      res = await f(`https://api.github.com/repos/${this.cfg.repo}${path}`, {
+      res = await f(url, {
         method,
         headers: {
           Authorization: `Bearer ${this.cfg.token}`,
@@ -136,6 +149,72 @@ export class GithubClient {
       }
       throw e
     }
+  }
+
+  async getPull(n: number): Promise<PullInfo> {
+    const r = await this.request<{
+      number: number
+      state: "open" | "closed"
+      merged?: boolean
+      draft?: boolean
+      node_id: string
+      title: string
+      html_url: string
+      head: { ref: string }
+      base: { ref: string }
+    }>("GET", `/pulls/${n}`)
+    return {
+      number: r.number,
+      state: r.state,
+      merged: !!r.merged,
+      draft: !!r.draft,
+      nodeId: r.node_id,
+      title: r.title,
+      url: r.html_url,
+      headRef: r.head.ref,
+      baseRef: r.base.ref,
+    }
+  }
+
+  /** Contenido de un archivo de texto en una rama. */
+  async getFile(path: string, ref: string): Promise<string> {
+    const r = await this.request<{ content: string; encoding: string }>(
+      "GET",
+      `/contents/${path}?ref=${encodeURIComponent(ref)}`,
+    )
+    if (r.encoding !== "base64") throw new GithubError("GitHub devolvió el archivo en un formato inesperado")
+    const bin = atob(r.content.replace(/\n/g, ""))
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))
+  }
+
+  /** Un PR en borrador no se puede fusionar: hay que marcarlo listo (solo GraphQL). */
+  async markReady(nodeId: string): Promise<void> {
+    const r = await this.request<{ errors?: { message: string }[] }>("POST", "https://api.github.com/graphql", {
+      query: "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}",
+      variables: { id: nodeId },
+    })
+    if (r.errors?.length) throw new GithubError(`GitHub no pudo marcar el PR como listo: ${r.errors[0].message.slice(0, 120)}`)
+  }
+
+  /** Squash: un solo commit limpio por post en la rama base. */
+  async mergePull(n: number, commitTitle: string): Promise<void> {
+    await this.request("PUT", `/pulls/${n}/merge`, { merge_method: "squash", commit_title: commitTitle })
+  }
+
+  async closePull(n: number): Promise<void> {
+    await this.request("PATCH", `/pulls/${n}`, { state: "closed" })
+  }
+
+  async getBranchSha(name: string): Promise<string> {
+    this.assertPostBranch(name)
+    const r = await this.request<{ object: { sha: string } }>("GET", `/git/ref/heads/${name}`)
+    return r.object.sha
+  }
+
+  /** Avanza una rama post/* a un commit nuevo (sin force). */
+  async updateBranch(name: string, sha: string): Promise<void> {
+    this.assertPostBranch(name)
+    await this.request("PATCH", `/git/refs/heads/${name}`, { sha, force: false })
   }
 
   /** Defensa en profundidad: el bot solo crea y borra ramas post/*. */

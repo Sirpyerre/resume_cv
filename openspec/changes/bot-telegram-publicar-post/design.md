@@ -87,6 +87,24 @@ Todo lo que el usuario envía se acumula en una sesión por chat hasta `/listo`,
 - [Sesión abierta y olvidada: vence a las 24 h sin avisar] → Aceptado; el bot no tiene temporizador para recordarlo.
 - [Un cambio en los límites del plan gratuito de Cloudflare] → El núcleo portable permite pasar al plan B de Netlify.
 
+## Límites del plan gratuito de Cloudflare (revisados en la tarea 8.3)
+
+Fuentes: documentación oficial de Cloudflare (Queues, Durable Objects, Workers) y su changelog de febrero de 2026, consultadas en noviembre de 2026. Algunas páginas están desactualizadas o se contradicen; donde hay conflicto se anota.
+
+| Recurso | Límite gratuito | Uso previsto del flujo | ¿Cubre? |
+|---|---|---|---|
+| Queues: operaciones | 10,000 por día (cuenta lectura, escritura y borrado) | ~3 por mensaje; un post de ~15 mensajes usa ~50. Con el tope de 60 mensajes/hora el máximo teórico es ~4,300/día | Sí |
+| Queues: retención | 24 h, no configurable | Un mensaje sin procesar tras 24 h se pierde | Sí (aceptado) |
+| Workers: solicitudes | 100,000 por día | Decenas por día | Sí |
+| Subrequests por invocación | 50 externos + 1,000 a servicios de Cloudflare (changelog 2026-02-11; páginas viejas dicen 50 en total) | Peor caso medido por prueba: crear post con 8 fotos ~38 externos; editar con 8 fotos ~37; aprobar ~8 | Sí, con margen de ~12 |
+| Durable Objects: solicitudes | 100,000 por día | 1 por mensaje | Sí |
+| Durable Objects: filas escritas | 100,000 por día | 1 a 2 por mensaje | Sí |
+| Durable Objects: filas leídas | Las fuentes discrepan (5 millones o 50 millones por día) | 1 por mensaje | Sí en cualquiera de los dos |
+| Durable Objects: almacenamiento | 1 GB por objeto, 5 GB en total | Unos KB por sesión | Sí |
+| CPU por invocación | 10 ms (Workers gratuito). Para consumidores de cola, la página de Queues menciona 30 s por defecto, pero no queda claro cuál aplica en el plan gratuito | Medido en producción: la generación del borrador con IA y PR corrió sin `exceededCpu` | Sí en las pruebas hechas; falta medir 8 fotos con visión (ver 8.1) |
+
+**Conclusión:** los límites cubren el flujo; no hace falta el plan B de Netlify Functions. Quedan dos verificaciones empíricas en el despliegue final (8.1): el CPU de un post con 8 fotos (con `wrangler tail`, buscando `exceededCpu`) y la cuota de escrituras de KV (el contador del límite por hora hace una escritura por mensaje; el límite gratuito de KV no se verificó en esta revisión).
+
 ## Migration Plan
 
 1. Crear el módulo de schema compartido y hacer que `src/content.config.ts` lo importe. Verificar que `astro build` sigue igual.

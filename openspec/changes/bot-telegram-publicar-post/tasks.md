@@ -39,21 +39,21 @@
 ## 6. Borrador como PR
 
 - [x] 6.1 Usar la foto grande que entrega Telegram (JPEG recomprimido de ~1280 px; el Worker no recodifica imágenes) y crear en un solo commit el `.md` en `src/content/blog/` y las imágenes usadas en `public/images/posts/` en la rama `post/<slug>`, con tope de 8 fotos por post; verificar que un archivo generado por el bot pasa `astro build`
-- [ ] 6.2 Abrir el PR con el token fine-grained y enviar al chat el enlace del PR y del deploy preview con botones Aprobar, Editar y Rechazar; verificar de punta a punta con un post de prueba
+- [x] 6.2 Abrir el PR con el token fine-grained y enviar al chat el enlace del PR y del deploy preview con botones Aprobar, Editar y Rechazar; verificar de punta a punta con un post de prueba
 - [x] 6.3 Manejar fallos de GitHub y de la IA sin dejar contenido a medias en `master`, verificando con fallos simulados que el usuario recibe el error en el chat
 
 ## 7. Aprobación, edición y rechazo
 
-- [ ] 7.1 Implementar Aprobar (merge del PR, confirmación con la URL final) solo desde un `user_id` autorizado, y verificar que un callback ajeno o de un borrador cerrado no hace nada
-- [ ] 7.2 Implementar Editar (nuevo commit en el mismo PR y preview actualizado) y Rechazar (cierre del PR sin merge), con pruebas por flujo
-- [ ] 7.3 Configurar protección de rama en `master` y verificar que el token del bot no puede hacer push directo
-- [ ] 7.4 Abrir el PR como borrador y bloquear Aprobar mientras el archivo contenga marcas `[CONFIRMAR`, listando los datos pendientes en el chat; verificar que Aprobar no fusiona con marcas y sí lo hace al resolverlas con Editar
+- [x] 7.1 Implementar Aprobar (merge del PR, confirmación con la URL final) solo desde un `user_id` autorizado, y verificar que un callback ajeno o de un borrador cerrado no hace nada
+- [x] 7.2 Implementar Editar (nuevo commit en el mismo PR y preview actualizado) y Rechazar (cierre del PR sin merge), con pruebas por flujo
+- [x] 7.3 Configurar protección de rama en `master` y verificar que el token del bot no puede hacer push directo
+- [x] 7.4 Abrir el PR como borrador y bloquear Aprobar mientras el archivo contenga marcas `[CONFIRMAR`, listando los datos pendientes en el chat; verificar que Aprobar no fusiona con marcas y sí lo hace al resolverlas con Editar
 
 ## 8. Despliegue y verificación integral
 
 - [ ] 8.1 Desplegar el Worker, registrar el webhook de Telegram y probar el flujo completo con un post real publicado y verificado en `/blog/<slug>/`, sitemap incluido
 - [ ] 8.2 Verificar el rollback: ejecutar `deleteWebhook`, revocar el token de prueba y confirmar que el sitio sigue funcionando
-- [ ] 8.3 Revisar que los límites vigentes del plan gratuito de Cloudflare (cola, subrequests, retención) cubren el flujo, o documentar el cambio al plan B de Netlify Functions
+- [x] 8.3 Revisar que los límites vigentes del plan gratuito de Cloudflare (cola, subrequests, retención) cubren el flujo, o documentar el cambio al plan B de Netlify Functions
 
 ## Workflow follow-up
 

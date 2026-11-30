@@ -15,7 +15,8 @@ import {
 } from "./modes.ts"
 import { listExistingSlugs, publishDraft, type PublishDeps, type PublishResult } from "./publish.ts"
 import { wordsOf, type Counts, type Op, type OpResult } from "./session.ts"
-import { downloadPhoto, sendMessage, TelegramError, toBase64 } from "./telegram.ts"
+import { applyEdit, approvePost, loadBotPull, rejectPost, type EditResult } from "./pr-actions.ts"
+import { answerCallbackQuery, clearKeyboard, downloadPhoto, sendMessage, TelegramError, toBase64 } from "./telegram.ts"
 import { extractYoutubeIds } from "./youtube.ts"
 
 export { ALBUM_WAIT_SECONDS }
@@ -40,6 +41,8 @@ export type ConsumerEnv = {
   GITHUB_BASE_BRANCH?: string
   /** Subdominio de Netlify para armar la URL de la vista previa. */
   NETLIFY_SITE?: string
+  /** Dominio de produccion, para la URL final al publicar. */
+  SITE_URL?: string
   /** Durable Object de sesiones (produccion). */
   SESSION?: { idFromName(name: string): unknown; get(id: any): SessionApi }
   POST_QUEUE: { send(message: unknown, options?: { delaySeconds?: number }): Promise<unknown> }
@@ -79,7 +82,10 @@ const progress = (c: Counts) => `Llevas ${c.texts} texto(s) y ${c.photos} foto(s
 const HOW_TO_FINISH = "Escribe /listo cuando termines (o /cancelar para descartar)."
 const photoLimitNote = `Solo caben ${MAX_PHOTOS_PER_POST} fotos por post; las demás no se usarán.`
 
+type CallbackQuery = { id?: string; data?: string; message?: { message_id?: number; chat?: { id?: number } } }
+
 async function handleUpdate(update: TelegramUpdate, env: ConsumerEnv): Promise<void> {
+  if (update.callback_query) return handleCallback(update.callback_query as CallbackQuery, env)
   const intake = parseIntake(update)
   if (!intake) return // botones y otros updates: se atienden en la etapa de aprobacion
 
@@ -159,6 +165,10 @@ async function flushAlbum(chatId: number, groupId: string, env: ConsumerEnv): Pr
 async function cancelSession(chatId: number, env: ConsumerEnv): Promise<void> {
   const r = await sessionFor(env, chatId).apply({ type: "cancel" })
   if (r.kind !== "cancelled") return
+  if (r.editPr !== undefined) {
+    await say(env, chatId, `Salí del modo edición del PR #${r.editPr}; no cambié nada.`)
+    return
+  }
   const n = r.counts.texts + r.counts.photos
   await say(
     env,
@@ -190,7 +200,10 @@ async function closeSession(chatId: number, env: ConsumerEnv): Promise<void> {
   }
   if (r.kind !== "closed") return
 
-  const ok = await createDraft(
+  const ok =
+    r.editPr !== undefined
+      ? await runEdit(chatId, env, r.editPr, r.text, r.photos)
+      : await createDraft(
     {
       chatId,
       text: r.text,
@@ -212,6 +225,134 @@ async function closeSession(chatId: number, env: ConsumerEnv): Promise<void> {
       ? "Tu material sigue guardado: escribe /listo para reintentar (o /cancelar para descartarlo)."
       : "No pude restaurar tu material porque ya empezaste otro post. Reenvíalo cuando quieras.",
   )
+}
+
+const getDownload = (env: ConsumerEnv) =>
+  env.publishDeps?.download ?? env.download ?? ((id: string) => downloadPhoto(env.TELEGRAM_BOT_TOKEN, id))
+
+const siteUrlFor = (env: ConsumerEnv) =>
+  env.SITE_URL || (env.NETLIFY_SITE ? `https://${env.NETLIFY_SITE}.netlify.app` : "")
+
+const knownMessage = (e: unknown) =>
+  e instanceof AiError || e instanceof DraftError || e instanceof GithubError || e instanceof TelegramError
+    ? e.message
+    : "Ocurrió un error inesperado."
+
+/** Botones Aprobar / Editar / Rechazar. Solo llegan de usuarios autorizados (lo filtra el webhook). */
+async function handleCallback(cq: CallbackQuery, env: ConsumerEnv): Promise<void> {
+  const chatId = cq.message?.chat?.id
+  const messageId = cq.message?.message_id
+  if (typeof chatId !== "number" || !cq.id) return
+  const m = /^(approve|edit|reject):(\d+)$/.exec(cq.data ?? "")
+  // Responder siempre al boton: quita el "cargando" de Telegram.
+  await answerCallbackQuery(env.TELEGRAM_BOT_TOKEN, cq.id, m ? undefined : "Acción no reconocida")
+  if (!m) return
+
+  const action = m[1] as "approve" | "edit" | "reject"
+  const pr = Number(m[2])
+  const verb = { approve: "publicar", edit: "editar", reject: "rechazar" }[action]
+  const inactive = "Ese borrador ya no está activo (ya se publicó o se rechazó), así que no hice nada."
+  const dropKeyboard = () => (messageId ? clearKeyboard(env.TELEGRAM_BOT_TOKEN, chatId, messageId) : Promise.resolve())
+
+  try {
+    const deps = makePublishDeps(env)
+    if (!deps) {
+      await say(env, chatId, "GitHub no está configurado, así que no puedo gestionar borradores.")
+      return
+    }
+
+    if (action === "approve") {
+      const r = await approvePost(deps.gh, pr, siteUrlFor(env))
+      if (r.kind === "inactive") {
+        await dropKeyboard()
+        await say(env, chatId, inactive)
+      } else if (r.kind === "blocked") {
+        await say(
+          env,
+          chatId,
+          `No lo publiqué: aún hay ${r.marks.length} dato(s) por confirmar en el borrador:\n${r.marks.slice(0, 10).map((x) => `• ${x}`).join("\n")}\n\nPulsa Editar y dime el dato correcto (o pide quitar esa frase).`,
+        )
+      } else {
+        await dropKeyboard()
+        await say(
+          env,
+          chatId,
+          `Publicado: fusioné el PR #${pr}. Netlify está construyendo el sitio (tarda 1-2 min).\n${r.url}\n\n${NEXT_POST}`,
+          { link_preview_options: { is_disabled: true } },
+        )
+      }
+      return
+    }
+
+    if (action === "reject") {
+      const r = await rejectPost(deps.gh, pr)
+      await dropKeyboard()
+      await say(env, chatId, r.kind === "inactive" ? inactive : `Rechazado: cerré el PR #${pr} y no se publicó nada.`)
+      return
+    }
+
+    // Editar: la siguiente tanda de mensajes (hasta /listo) son los cambios para este PR.
+    if (!(await loadBotPull(deps.gh, pr))) {
+      await dropKeyboard()
+      await say(env, chatId, inactive)
+      return
+    }
+    const r = await sessionFor(env, chatId).apply({ type: "edit-start", pr })
+    await say(
+      env,
+      chatId,
+      r.kind === "edit-blocked"
+        ? `Tienes un post en curso (${r.counts.texts} texto(s) y ${r.counts.photos} foto(s)). Termínalo con /listo o descártalo con /cancelar antes de editar.`
+        : `Modo edición del PR #${pr}. Dime qué cambiar (texto y, si quieres, fotos nuevas) y escribe /listo para aplicarlo. /cancelar sale sin cambios.`,
+    )
+  } catch (e) {
+    await say(env, chatId, `No pude ${verb}: ${knownMessage(e)}`).catch(() => {})
+  }
+}
+
+/** /listo en modo edicion: la IA aplica los cambios y se agrega un commit al mismo PR. */
+async function runEdit(chatId: number, env: ConsumerEnv, pr: number, text: string, photos: Photo[]): Promise<boolean> {
+  try {
+    const deps = makePublishDeps(env)
+    if (!deps) throw new GithubError("GitHub no está configurado")
+    await say(env, chatId, `Recibido. Voy a aplicar tus cambios al PR #${pr}.`)
+    const ai = env.ai ?? createAiClient({ ...env, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY! })
+    const r: EditResult = await applyEdit({
+      gh: deps.gh,
+      pr,
+      text,
+      photos,
+      download: getDownload(env),
+      ai,
+      models: resolveModels(env),
+      netlifySite: deps.netlifySite,
+    })
+    if (r.kind === "inactive") {
+      await say(env, chatId, "Ese borrador ya no está activo (ya se publicó o se rechazó), así que no hice nada.")
+    } else if (r.kind === "unchanged") {
+      await say(env, chatId, "No encontré cambios que aplicar: el borrador queda igual. Dime con más detalle qué quieres modificar.")
+    } else {
+      const lines = [
+        `Cambios aplicados al PR #${r.prNumber}:`,
+        r.prUrl,
+        `Vista previa (se reconstruye en 1-2 min): ${r.previewUrl}`,
+      ]
+      if (r.pendingMarks.length > 0) {
+        lines.push("", `Aún hay ${r.pendingMarks.length} dato(s) por confirmar (no podrás aprobar hasta resolverlos):`, ...r.pendingMarks.slice(0, 10).map((x) => `• ${x}`))
+      } else {
+        lines.push("", "Ya no quedan datos por confirmar: puedes aprobar.")
+      }
+      if (r.unusedPhotos.length > 0) lines.push("", `Fotos que no usé: ${r.unusedPhotos.join(", ")}`)
+      await say(env, chatId, lines.join("\n").slice(0, 3900), {
+        reply_markup: prKeyboard(r.prNumber),
+        link_preview_options: { is_disabled: true },
+      })
+    }
+    return true
+  } catch (e) {
+    await say(env, chatId, `No pude aplicar los cambios: ${knownMessage(e)}`).catch(() => {})
+    return false
+  }
 }
 
 function summaryDetails(d: Draft): string[] {

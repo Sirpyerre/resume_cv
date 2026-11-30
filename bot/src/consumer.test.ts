@@ -26,9 +26,12 @@ function setup() {
   })
   const sent: Sent[] = []
   const queued: { message: Job; delaySeconds?: number }[] = []
+  const other: { method: string; body: any }[] = []
   const real = globalThis.fetch
-  globalThis.fetch = (async (_url: string, init: RequestInit) => {
-    sent.push(JSON.parse(String(init.body)))
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (String(url).endsWith("/sendMessage")) sent.push(body)
+    else other.push({ method: String(url).split("/").pop()!, body })
     return new Response("{}")
   }) as typeof fetch
   let downloads = 0
@@ -45,6 +48,7 @@ function setup() {
   return {
     env,
     sent,
+    other,
     queued,
     sessionStore,
     downloads: () => downloads,
@@ -533,4 +537,253 @@ test("tu texto real, con pedidos al bot, se trata como ideas (redactor) y no com
   await send(t, { ...t.env, ai }, say(texto), { photo: photo("p1"), caption: "Usa la primera imagen como portada" }, say("/listo"))
   t.restore()
   assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /redactar el artículo/)
+})
+
+// ---------------------------------------------------------------- botones Aprobar / Editar / Rechazar
+import { serializeFrontmatter } from "./post-file.ts"
+
+const POST_PATH = "src/content/blog/mi-post.md"
+const postMd = (body: string) =>
+  `${serializeFrontmatter({
+    title: "Titulo del post",
+    seoTitle: "SEO",
+    date: "2026-11-30",
+    description: "Desc corta.",
+    slug: "mi-post",
+    language: "es",
+    categories: ["PyMEs"],
+    tags: ["a"],
+    featured: false,
+  })}\n\n${body}\n`
+
+function withPr(body: string, pull: Record<string, unknown> = {}) {
+  const files: Record<string, string> = { [POST_PATH]: postMd(body) }
+  const g = fakeGithub(undefined, { pulls: { 7: { head: "post/mi-post", ...pull } }, files })
+  const publishDeps: PublishDeps = { gh: g.gh, download: async () => new Uint8Array([1, 2, 3]), netlifySite: "mi-sitio" }
+  return { ...g, files, publishDeps }
+}
+const cb = (data: string, id = "cb1"): Job => ({
+  kind: "update",
+  update: { callback_query: { id, from: { id: 1 }, data, message: { message_id: 500, chat: { id: CHAT } } } },
+})
+const SITE = "https://pedrorojas.lat"
+const revisionMeta = (over: Record<string, unknown> = {}) => ({
+  title: "Titulo del post",
+  seoTitle: "SEO",
+  description: "Desc corta.",
+  categories: ["PyMEs"],
+  tags: ["a"],
+  coverPhoto: null,
+  coverLabel: "",
+  photoAlts: [],
+  body: "Cuerpo revisado.",
+  ...over,
+})
+
+test("Aprobar: fusiona, confirma con la URL final, quita los botones y responde al boton", async () => {
+  const t = setup()
+  const g = withPr("Cuerpo limpio.")
+  await handleJob(cb("approve:7"), { ...t.env, publishDeps: g.publishDeps, SITE_URL: SITE })
+  t.restore()
+  assert.match(t.last().text, /Publicado: fusioné el PR #7/)
+  assert.match(t.last().text, /https:\/\/pedrorojas\.lat\/blog\/mi-post\//)
+  assert.ok(g.calls.some((c) => c.method === "PUT" && c.path === "/pulls/7/merge"))
+  assert.deepEqual(t.other.map((o) => o.method), ["answerCallbackQuery", "editMessageReplyMarkup"])
+  assert.equal(t.other[0].body.callback_query_id, "cb1")
+  assert.deepEqual(t.other[1].body.reply_markup, { inline_keyboard: [] })
+})
+
+test("Aprobar con datos por confirmar: no publica, los lista y deja los botones", async () => {
+  const t = setup()
+  const g = withPr("Cuesta [CONFIRMAR: precio].", { draft: true })
+  await handleJob(cb("approve:7"), { ...t.env, publishDeps: g.publishDeps, SITE_URL: SITE })
+  t.restore()
+  assert.match(t.last().text, /No lo publiqué: aún hay 1 dato\(s\) por confirmar/)
+  assert.match(t.last().text, /\[CONFIRMAR: precio\]/)
+  assert.match(t.last().text, /Editar/)
+  assert.ok(!g.calls.some((c) => c.method === "PUT"))
+  assert.ok(!t.other.some((o) => o.method === "editMessageReplyMarkup"), "los botones siguen disponibles")
+})
+
+test("Aprobar o Rechazar un borrador ya cerrado: avisa que ya no esta activo y no hace nada", async () => {
+  const t = setup()
+  const g = withPr("x", { state: "closed" })
+  const env = { ...t.env, publishDeps: g.publishDeps, SITE_URL: SITE }
+  await handleJob(cb("approve:7"), env)
+  await handleJob(cb("reject:7"), env)
+  t.restore()
+  const msgs = t.sent.map((m) => m.text)
+  assert.equal(msgs.length, 2)
+  assert.ok(msgs.every((m) => /ya no está activo/.test(m)))
+  assert.ok(!g.calls.some((c) => c.method !== "GET"))
+})
+
+test("pulsar dos veces Aprobar: la segunda ya no hace nada (el PR quedo fusionado)", async () => {
+  const t = setup()
+  const g = withPr("Cuerpo limpio.")
+  const env = { ...t.env, publishDeps: g.publishDeps, SITE_URL: SITE }
+  await handleJob(cb("approve:7"), env)
+  // Simula el estado real de GitHub tras la fusion.
+  const g2 = fakeGithub(undefined, { pulls: { 7: { head: "post/mi-post", merged: true, state: "closed" } }, files: g.files })
+  await handleJob(cb("approve:7", "cb2"), { ...env, publishDeps: { ...g.publishDeps, gh: g2.gh } })
+  t.restore()
+  assert.match(t.last().text, /ya no está activo/)
+  assert.ok(!g2.calls.some((c) => c.method !== "GET"))
+})
+
+test("Rechazar: cierra el PR, borra la rama y no publica nada", async () => {
+  const t = setup()
+  const g = withPr("x")
+  await handleJob(cb("reject:7"), { ...t.env, publishDeps: g.publishDeps })
+  t.restore()
+  assert.match(t.last().text, /Rechazado: cerré el PR #7 y no se publicó nada/)
+  assert.ok(g.calls.some((c) => c.method === "PATCH" && c.body?.state === "closed"))
+  assert.ok(!g.calls.some((c) => c.method === "PUT"))
+})
+
+test("boton desconocido o sin PR numerico: se responde y no se toca GitHub", async () => {
+  const t = setup()
+  const g = withPr("x")
+  const env = { ...t.env, publishDeps: g.publishDeps }
+  await handleJob(cb("borrar-todo:7"), env)
+  await handleJob(cb("approve:abc"), env)
+  t.restore()
+  assert.equal(g.calls.length, 0)
+  assert.equal(t.sent.length, 0)
+  assert.equal(t.other.filter((o) => o.method === "answerCallbackQuery").length, 2, "siempre se quita el 'cargando'")
+})
+
+test("sin GitHub configurado los botones avisan", async () => {
+  const t = setup()
+  await handleJob(cb("approve:7"), t.env)
+  t.restore()
+  assert.match(t.last().text, /GitHub no está configurado/)
+})
+
+test("error de GitHub al pulsar: se responde al boton primero y el mensaje no filtra el token", async () => {
+  const t = setup()
+  const g = fakeGithub((m, p) => (p === "/pulls/7" ? { status: 500, message: "boom" } : undefined), { pulls: { 7: {} } })
+  const publishDeps: PublishDeps = { gh: g.gh, download: async () => new Uint8Array(), netlifySite: "s" }
+  await handleJob(cb("approve:7"), { ...t.env, publishDeps })
+  t.restore()
+  assert.equal(t.other[0].method, "answerCallbackQuery")
+  assert.match(t.last().text, /No pude publicar: GitHub respondió 500/)
+  assert.ok(!t.last().text.includes(FAKE_TOKEN))
+})
+
+// ---------------------------------------------------------------- Editar
+test("Editar: abre el modo edicion; los mensajes siguientes son los cambios y /listo los aplica al mismo PR", async () => {
+  const t = setup()
+  const g = withPr("Parrafo uno con varias palabras.")
+  const { ai, requests } = fakeAi(() => revisionMeta({ body: "Parrafo uno con varias palabras.\n\nSe agrego esto." }))
+  const env = { ...t.env, ai, publishDeps: g.publishDeps, SITE_URL: SITE }
+
+  await handleJob(cb("edit:7"), env)
+  assert.match(t.last().text, /Modo edición del PR #7/)
+  assert.equal(t.sessionStore.get(CHAT)?.editPr, 7)
+
+  await send(t, env, say("Agrega un parrafo al final que diga que se agrego esto."), say("/listo"))
+  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /aplicar tus cambios al PR #7/)
+  const last = t.last()
+  assert.match(last.text, /Cambios aplicados al PR #7/)
+  assert.match(last.text, /deploy-preview-7--mi-sitio\.netlify\.app\/blog\/mi-post\//)
+  assert.match(last.text, /Ya no quedan datos por confirmar/)
+  assert.deepEqual(last.reply_markup, prKeyboard(7))
+  assert.equal(requests.length, 1)
+  assert.equal(t.sessionStore.get(CHAT) ?? null, null, "la sesion vuelve a quedar libre")
+  assert.ok(!g.calls.some((c) => c.path === "/git/refs" && c.method === "POST"), "no crea otra rama")
+  t.restore()
+})
+
+test("Editar con fotos nuevas: se agregan al PR existente", async () => {
+  const t = setup()
+  const g = withPr("Parrafo uno con varias palabras.")
+  const { ai } = fakeAi(() => revisionMeta({ coverPhoto: 1, coverLabel: "Portada", photoAlts: ["Una foto"], body: "Parrafo uno con varias palabras." }))
+  const env = { ...t.env, ai, publishDeps: g.publishDeps, SITE_URL: SITE }
+  await handleJob(cb("edit:7"), env)
+  await send(t, env, { photo: photo("p1") }, say("Usa esta foto como portada del post."), say("/listo"))
+  t.restore()
+  const tree = g.calls.find((c) => c.path === "/git/trees")!.body.tree
+  assert.ok(tree.some((e: any) => e.path === "public/images/posts/mi-post-1.jpg"))
+})
+
+test("Editar con un post nuevo a medio escribir: se pide terminarlo antes", async () => {
+  const t = setup()
+  const g = withPr("x")
+  const env = { ...t.env, publishDeps: g.publishDeps }
+  await send(t, env, say(IDEAS))
+  await handleJob(cb("edit:7"), env)
+  t.restore()
+  assert.match(t.last().text, /Tienes un post en curso/)
+  assert.equal(t.sessionStore.get(CHAT)?.editPr, undefined)
+})
+
+test("Editar un borrador ya cerrado: no entra en modo edicion", async () => {
+  const t = setup()
+  const g = withPr("x", { merged: true, state: "closed" })
+  await handleJob(cb("edit:7"), { ...t.env, publishDeps: g.publishDeps })
+  t.restore()
+  assert.match(t.last().text, /ya no está activo/)
+  assert.equal(t.sessionStore.get(CHAT) ?? null, null)
+})
+
+test("/cancelar en modo edicion sale sin cambiar nada", async () => {
+  const t = setup()
+  const g = withPr("x")
+  const env = { ...t.env, publishDeps: g.publishDeps }
+  await handleJob(cb("edit:7"), env)
+  await send(t, env, say("/cancelar"))
+  t.restore()
+  assert.match(t.last().text, /Salí del modo edición del PR #7/)
+  assert.equal(t.sessionStore.get(CHAT) ?? null, null)
+  assert.ok(!g.calls.some((c) => c.method !== "GET"))
+})
+
+test("si falla la IA al editar: se avisa, no se escribe y el material sigue en modo edicion para reintentar", async () => {
+  const t = setup()
+  const g = withPr("Parrafo uno con varias palabras.")
+  let fail = true
+  const { ai } = fakeAi(() => {
+    if (fail) throw new AiError("La API de IA respondió con el código 529")
+    return revisionMeta({ body: "Parrafo cambiado con varias palabras." })
+  })
+  const env = { ...t.env, ai, publishDeps: g.publishDeps, SITE_URL: SITE }
+  await handleJob(cb("edit:7"), env)
+  await send(t, env, say("Cambia el parrafo por otro distinto."), say("/listo"))
+  assert.ok(t.sent.some((m) => /No pude aplicar los cambios: .*529/.test(m.text)))
+  assert.match(t.last().text, /sigue guardado/)
+  assert.ok(!g.calls.some((c) => c.method !== "GET"))
+  assert.equal(t.sessionStore.get(CHAT)?.editPr, 7, "sigue en modo edicion")
+
+  fail = false
+  await send(t, env, say("/listo"))
+  t.restore()
+  assert.match(t.last().text, /Cambios aplicados al PR #7/)
+})
+
+// ---------------------------------------------------------------- ciclo completo
+test("ciclo completo: Aprobar se bloquea por [CONFIRMAR], Editar lo resuelve y Aprobar publica", async () => {
+  const t = setup()
+  const g = withPr("Parrafo uno.\n\nCuesta [CONFIRMAR: precio].", { draft: true })
+  const { ai } = fakeAi(() => revisionMeta({ body: "Parrafo uno.\n\nCuesta 100 pesos." }))
+  const env = { ...t.env, ai, publishDeps: g.publishDeps, SITE_URL: SITE }
+
+  await handleJob(cb("approve:7"), env)
+  assert.match(t.last().text, /No lo publiqué/)
+  assert.ok(!g.calls.some((c) => c.method === "PUT"))
+
+  await handleJob(cb("edit:7"), env)
+  await send(t, env, say("El precio es 100 pesos, ponlo en lugar de la marca."), say("/listo"))
+  assert.match(t.last().text, /Ya no quedan datos por confirmar/)
+
+  // El commit del bot es lo que ahora hay en la rama.
+  const posted = g.calls.find((c) => c.path === "/git/trees")!.body.tree[0].content as string
+  assert.ok(!posted.includes("[CONFIRMAR"))
+  g.files[POST_PATH] = posted
+
+  await handleJob(cb("approve:7", "cb9"), env)
+  t.restore()
+  assert.match(t.last().text, /Publicado: fusioné el PR #7/)
+  assert.ok(g.calls.some((c) => c.method === "PUT" && c.path === "/pulls/7/merge"))
+  assert.ok(g.calls.some((c) => c.path === "https://api.github.com/graphql"), "el PR en borrador se marca listo antes de fusionar")
 })

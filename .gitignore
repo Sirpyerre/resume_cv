@@ -56,3 +56,5 @@ gsc-credentials.json
 bot/.wrangler/
 .dev.vars
 .dev.vars.*
+bot/ab-*.md
+bot/ab-clave.json

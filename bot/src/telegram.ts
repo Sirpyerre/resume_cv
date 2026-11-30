@@ -82,3 +82,44 @@ export function toBase64(bytes: Uint8Array): string {
   }
   return btoa(binary)
 }
+
+async function tgCall(token: string, method: string, body: unknown, fetchImpl: typeof fetch): Promise<void> {
+  let res: Response
+  try {
+    res = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new TelegramError("No se pudo contactar a Telegram")
+  }
+  if (!res.ok) throw new TelegramError(`Telegram respondio ${res.status}`)
+}
+
+/** Quita el "cargando" del boton pulsado. Mejor esfuerzo: nunca debe tumbar la accion. */
+export async function answerCallbackQuery(
+  token: string,
+  callbackId: string,
+  text?: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  await tgCall(token, "answerCallbackQuery", { callback_query_id: callbackId, ...(text ? { text } : {}) }, fetchImpl).catch(
+    () => {},
+  )
+}
+
+/** Quita los botones de un mensaje para que no se puedan pulsar dos veces. */
+export async function clearKeyboard(
+  token: string,
+  chatId: number,
+  messageId: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  await tgCall(
+    token,
+    "editMessageReplyMarkup",
+    { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } },
+    fetchImpl,
+  ).catch(() => {})
+}

@@ -39,6 +39,21 @@ export const EditorOutput = z.object({
   suggestions: z.array(z.string()),
 })
 
+/** Edicion de un borrador existente: devuelve el cuerpo completo revisado. */
+export const RevisionOutput = z.object({
+  title: z.string(),
+  seoTitle: z.string(),
+  description: z.string(),
+  categories: z.array(z.enum(categories)),
+  tags: z.array(z.string()),
+  // Foto NUEVA (1..M) que pasa a ser portada; null = conservar la portada actual.
+  coverPhoto: z.number().nullable(),
+  coverLabel: z.string(),
+  // Un texto alternativo por foto NUEVA.
+  photoAlts: z.array(z.string()),
+  body: z.string(),
+})
+
 export const DescriptionOutput = z.object({ description: z.string() })
 
 export type WriterOutputT = z.infer<typeof WriterOutput>

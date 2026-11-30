@@ -21,7 +21,14 @@ export type Segment =
  * `seen`: ultimos message_id procesados. La cola reintenta un mensaje si algo
  * falla despues de guardarlo; sin esto cada reintento volveria a agregarlo.
  */
-export type Session = { segments: Segment[]; mode?: Mode; updatedAt: number; seen?: number[] }
+export type Session = {
+  segments: Segment[]
+  mode?: Mode
+  updatedAt: number
+  seen?: number[]
+  /** Si esta definido, /listo aplica los cambios a este PR en lugar de crear un post. */
+  editPr?: number
+}
 
 export type Op =
   | { type: "text"; text: string; mid?: number }
@@ -30,7 +37,8 @@ export type Op =
   | { type: "album-done"; id: string }
   | { type: "close" }
   | { type: "cancel" }
-  | { type: "restore"; segments: Segment[]; mode?: Mode }
+  | { type: "edit-start"; pr: number }
+  | { type: "restore"; segments: Segment[]; mode?: Mode; editPr?: number }
 
 export type Counts = { texts: number; photos: number; words: number }
 
@@ -47,9 +55,12 @@ export type OpResult =
       photos: Photo[]
       droppedPhotos: number
       mode?: Mode
-      snapshot: { segments: Segment[]; mode?: Mode }
+      editPr?: number
+      snapshot: { segments: Segment[]; mode?: Mode; editPr?: number }
     }
-  | { kind: "cancelled"; counts: Counts }
+  | { kind: "edit-started"; pr: number }
+  | { kind: "edit-blocked"; counts: Counts }
+  | { kind: "cancelled"; counts: Counts; editPr?: number }
   | { kind: "restored" }
   | { kind: "not-restored" }
 
@@ -260,20 +271,39 @@ export function applyOp(
           photos: compiled.photos,
           droppedPhotos: compiled.droppedPhotos,
           mode: current.mode,
-          snapshot: { segments: current.segments, mode: current.mode },
+          editPr: current.editPr,
+          snapshot: { segments: current.segments, mode: current.mode, editPr: current.editPr },
         },
       }
     }
 
     case "cancel": {
-      return { session: null, result: { kind: "cancelled", counts: current ? counts(current) : { texts: 0, photos: 0, words: 0 } } }
+      return {
+        session: null,
+        result: {
+          kind: "cancelled",
+          counts: current ? counts(current) : { texts: 0, photos: 0, words: 0 },
+          editPr: current?.editPr,
+        },
+      }
+    }
+
+    case "edit-start": {
+      // No se mezcla un post nuevo a medio escribir con la edicion de otro.
+      if (current && current.segments.length > 0) {
+        return { session: current, result: { kind: "edit-blocked", counts: counts(current) } }
+      }
+      const s = current ?? emptySession(now)
+      s.editPr = op.pr
+      s.updatedAt = now
+      return { session: s, result: { kind: "edit-started", pr: op.pr } }
     }
 
     case "restore": {
       // Solo si no se empezo otro post mientras tanto: no se mezclan dos posts.
       if (current && current.segments.length > 0) return { session: current, result: { kind: "not-restored" } }
       return {
-        session: { segments: op.segments, mode: op.mode, updatedAt: now },
+        session: { segments: op.segments, mode: op.mode, editPr: op.editPr, updatedAt: now },
         result: { kind: "restored" },
       }
     }

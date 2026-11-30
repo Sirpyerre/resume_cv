@@ -21,10 +21,65 @@ Hay una **sesion de captura siempre abierta** por chat:
 | `/redactar` / `/editar` | Fija el modo del post (la IA escribe a partir de tus ideas / conserva tu texto y solo sugiere metadatos). |
 | `/start` | Guia de uso. `/start <texto>` agrega ese texto. |
 
+## Botones del PR
+
+Cada borrador llega con **Aprobar / Editar / Rechazar**; el numero de PR va en el
+boton, asi que puedes tener varios borradores pendientes a la vez.
+
+| Boton | Efecto |
+|---|---|
+| **Aprobar** | Fusiona el PR (squash) y Netlify publica. **Se bloquea** mientras el archivo tenga marcas `[CONFIRMAR]` y las lista. Si el PR esta en borrador, lo marca listo antes de fusionar. |
+| **Editar** | Abre el modo edicion de ese PR: lo que mandes (texto y fotos nuevas) hasta `/listo` se aplica con un commit nuevo al mismo PR y se reconstruye la vista previa. `/cancelar` sale sin cambios. Requiere no tener un post nuevo a medias. |
+| **Rechazar** | Cierra el PR y borra la rama. No se publica nada. |
+
+Solo actua sobre PR **abiertos**, de ramas `post/*` hacia la rama base; un boton
+de un borrador ya cerrado avisa y no hace nada. Variable `SITE_URL` (en
+`wrangler.jsonc`): dominio de produccion para la URL final.
+
+## Proteccion de rama (obligatoria antes de usar Aprobar)
+
+El token de GitHub del bot actua como tu usuario, asi que la unica barrera real
+contra un push directo a `master` es la proteccion de rama. Se uso un **ruleset**
+(Settings > Rules > Rulesets > New branch ruleset):
+
+- **Enforcement:** Active. **Bypass list: vacia** (si alguien esta en ella, el
+  token del bot puede saltarse la regla).
+- **Target:** la rama por defecto (`~DEFAULT_BRANCH`).
+- Reglas: `Restrict deletions`, `Block force pushes` y
+  **`Require a pull request before merging` con 0 aprobaciones** (con 1 o mas el bot
+  no podria fusionar: no puedes aprobar tu propio PR). **Squash** debe seguir
+  entre los metodos de fusion permitidos: el bot fusiona con squash.
+
+Esto tambien bloquea tus propios push directos a `master`: trabaja con ramas y PR.
+Comprobacion de solo lectura:
+
+```bash
+bash bot/scripts/check-branch-protection.sh Sirpyerre/resume_cv master
+```
+
+Esperado: `protegida: True` y reglas `deletion, non_fast_forward, pull_request`.
+Con un token de admin en `GITHUB_TOKEN` (`read -s GITHUB_TOKEN; export GITHUB_TOKEN`)
+tambien muestra `bypass_actors` (debe ser `[]`) y `current_user_can_bypass`
+(debe ser `never`).
+
 La sesion vive en un **Durable Object** (`ChatSession`, SQLite) y vence a las 24 h
 sin actividad. `wrangler deploy` crea la clase con la migracion `v1`; no hay
 nada que crear a mano. Maximo 8 fotos por post. Si falla la IA o GitHub al
 cerrar, el material vuelve a la sesion para reintentar con `/listo`.
+
+## Prueba A/B de modelos (tarea 5.5)
+
+Compara dos modelos con TUS ideas, a ciegas, usando exactamente el flujo del bot:
+
+```bash
+cd bot
+read -s ANTHROPIC_API_KEY; export ANTHROPIC_API_KEY   # tu terminal, nunca el chat
+node scripts/ab-test.ts ideas.txt claude-sonnet-5-5 claude-haiku-5-5
+```
+
+Escribe `ab-A.md` y `ab-B.md` en orden al azar; lee ambos y decide **antes** de
+abrir `ab-clave.json`. Cuesta centavos. `--dry` usa una IA simulada para probar el
+script sin gastar. Los resultados estan en `.gitignore`.
 
 ## Comandos locales
 

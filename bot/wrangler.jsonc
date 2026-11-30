@@ -11,6 +11,7 @@
 		"GITHUB_REPO": "Sirpyerre/resume_cv",
 		"GITHUB_BASE_BRANCH": "master",
 		"NETLIFY_SITE": "romantic-benz-c8c60c",
+		"SITE_URL": "https://pedrorojas.lat",
 		"AI_MODEL_WRITE": "",
 		"AI_MODEL_META": "",
 		"RATE_LIMIT_PER_HOUR": "60"
