@@ -65,7 +65,8 @@ export async function fixDescription(
 
 /** Marcas [CONFIRMAR: ...] que la IA dejo donde faltaba un dato. */
 export function findPendingMarks(text: string): string[] {
-  return text.match(/\[CONFIRMAR[^\]]*\]/g) ?? []
+  // Sin repetir: la misma marca puede aparecer en el alt, la etiqueta de portada y la lista.
+  return [...new Set(text.match(/\[CONFIRMAR[^\]]*\]/g) ?? [])]
 }
 
 const FIGURE_RE = /(?<![\p{L}\d])\$?\d[\d.,]*%?/gu
@@ -116,3 +117,20 @@ export function findForeignFigures(userInput: string, generated: string): string
 }
 
 export type FrontmatterInput = Omit<BlogFrontmatter, "date"> & { date: string }
+
+/**
+ * A veces el modelo devuelve los saltos de linea doblemente escapados: el JSON
+ * trae la secuencia de dos caracteres "\\n" en lugar de un salto real, y el post
+ * se ve en una sola linea con "##" y "-" sueltos. Solo se corrige cuando hay
+ * varias secuencias literales y dominan sobre los saltos reales, para no tocar
+ * un "\\n" legitimo dentro de un bloque de codigo.
+ */
+export function fixLiteralNewlines(text: string): string {
+  const literal = (text.match(/(?:\\r)?\\n/g) ?? []).length
+  const real = (text.match(/\n/g) ?? []).length
+  if (literal < 2 || literal <= real) return text
+  return text.replace(/(?:\\r)?\\n/g, "\n")
+}
+
+/** Para campos de una sola linea (titulo, descripcion): un "\\n" literal sobra. */
+export const stripLiteralNewlines = (text: string): string => text.replace(/(?:\\r)?\\n/g, " ").replace(/\s+/g, " ").trim()

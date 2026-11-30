@@ -82,3 +82,37 @@ test("un alt con [CONFIRMAR: ...] no rompe la sintaxis pero sigue siendo detecta
   assert.match(f.markdown, /!\[\\\[CONFIRMAR: describir foto 2\\\]\]\(/)
   assert.ok(f.markdown.includes("[CONFIRMAR"))
 })
+
+// ---------- de la IA al archivo: el bug del PR #46 ----------
+import { buildDraft } from "./draft.ts"
+
+test("un cuerpo con \\n literales sale del bot como Markdown con saltos reales", async () => {
+  const broken =
+    "Intro del post.\\n\\n{{foto:1}}\\n\\n## Qué significa\\n\\nTexto.\\n\\n- punto uno\\n- punto dos\\n\\n### 1. Paso\\n\\nFin."
+  const ai = {
+    generate: async () => ({
+      title: "Titulo\\ncon salto",
+      seoTitle: "SEO",
+      description: "Descripcion\\ncorta.",
+      slug: "titulo-de-prueba",
+      categories: ["PyMEs"],
+      tags: ["a"],
+      coverPhoto: 1,
+      coverLabel: "Portada",
+      photoAlts: ["Alt"],
+      body: broken,
+    }),
+  } as any
+  const draft = await buildDraft(
+    { mode: "writer", text: "ideas para un post", photoCount: 1, youtubeIds: [], existingSlugs: new Set(), today: "2026-11-30" },
+    ai,
+    { write: "w", meta: "m" },
+  )
+  const f = buildPostFile(draft, 1)
+  const body = f.markdown.split("---")[2]
+  assert.ok(!body.includes("\\n"), "el archivo no debe contener \\n literales")
+  assert.match(body, /\n\n## Qué significa\n\nTexto\.\n\n- punto uno\n- punto dos\n\n### 1\. Paso\n\nFin\.\n$/)
+  assert.ok(!/\n{3,}/.test(body), "sin lineas en blanco de mas (marcador de portada retirado)")
+  assert.equal(draft.frontmatter.title, "Titulo con salto")
+  assert.equal(draft.frontmatter.description, "Descripcion corta.")
+})

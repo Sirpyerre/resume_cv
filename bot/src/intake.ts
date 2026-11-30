@@ -10,10 +10,11 @@ export type Photo = { file_id: string; file_size?: number }
 export type RejectReason = "empty" | "video" | "too_large" | "unsupported"
 
 export type IntakeResult =
-  | { ok: true; chatId: number; text: string; photos: Photo[]; mediaGroupId?: string }
+  | { ok: true; chatId: number; messageId?: number; text: string; photos: Photo[]; mediaGroupId?: string }
   | { ok: false; chatId: number; reason: RejectReason }
 
 type TgMessage = {
+  message_id?: number
   chat?: { id?: number }
   text?: string
   caption?: string
@@ -54,7 +55,7 @@ export function parseIntake(update: TelegramUpdate): IntakeResult | null {
     return { ok: false, chatId, reason }
   }
 
-  return { ok: true, chatId, text, photos, mediaGroupId: msg.media_group_id }
+  return { ok: true, chatId, messageId: msg.message_id, text, photos, mediaGroupId: msg.media_group_id }
 }
 
 export const REJECT_MESSAGES: Record<RejectReason, string> = {

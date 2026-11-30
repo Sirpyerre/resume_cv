@@ -22,8 +22,9 @@
 - [x] 4.2 Agrupar álbumes por `media_group_id` en un único borrador y verificar con un álbum de 3 fotos
 - [x] 4.3 Rechazar mensajes vacíos, videos adjuntos y archivos de más de 20 MB con mensajes claros, con pruebas por caso
 - [x] 4.4 Insertar enlaces de YouTube como embed y verificar que el CSP generado permite `frame-src` y que el video se muestra en el preview
-- [x] 4.5 Guardar 15 minutos las fotos enviadas sin texto (sin llamar a la IA) e incluirlas en el siguiente mensaje de texto del chat; verificar con pruebas de foto sola, foto y luego texto, álbum sin pie y luego texto, comando sin contenido y vencimiento (TTL)
-- [x] 4.6 Responder con la guía de uso, sin llamar a la IA, a saludos, preguntas al bot y textos de una o dos palabras (sin comando), conservando las fotos guardadas; verificar con pruebas de saludo, pregunta al bot, texto corto con fotos en espera y texto corto forzado con /redactar
+- [x] 4.5 (Reemplazada por la sesión de captura, tarea 4.7) Guardar 15 minutos las fotos enviadas sin texto e incluirlas en el siguiente mensaje de texto del chat
+- [x] 4.6 Responder con la guía de uso, sin llamar a la IA, a saludos, preguntas al bot y textos de una o dos palabras (sin comando); con la sesión de captura (4.7), los saludos nunca se agregan y los textos de 1-2 palabras solo se ignoran con la sesión vacía
+- [x] 4.7 Sesión de captura siempre abierta por chat, guardada en un Durable Object (consistencia fuerte): acumular texto, fotos y álbumes en orden hasta `/listo` (un solo borrador; el orden define la posición de las fotos), `/cancelar`, sesión nueva automática al cerrar, vencimiento de 24 h, bloqueo con álbum pendiente o material insuficiente, y `/start` con texto agrega ese texto; verificar con pruebas de orden, posts consecutivos, cancelar, álbum pendiente, vencimiento y que dos aportes seguidos no se pisan
 
 ## 5. IA y sugerencias SEO
 
@@ -32,6 +33,8 @@
 - [x] 5.3 Validar la respuesta contra el schema compartido, corregir o regenerar descripción fuera de rango, categoría inválida y slug duplicado, con una prueba por caso
 - [x] 5.4 Implementar la detección de modo (heurística), el aviso del modo elegido en el chat y los comandos `/redactar` y `/editar`; verificar con pruebas de ideas sueltas, texto completo y modo forzado
 - [ ] 5.5 Ejecutar la prueba A/B a ciegas con ideas sueltas, registrar el resultado en este change y fijar el modelo por defecto
+- [x] 5.6 Enviar las fotos al modelo (descargadas una sola vez y reutilizadas en el commit) para generar el texto alternativo y la etiqueta de portada a partir de lo que se ve, sin identificar personas; deduplicar las marcas pendientes; verificar con pruebas de imágenes en la petición, descarga única y marcas sin repetir
+- [x] 5.7 Tratar como ideas (modo redactor) el material con indicaciones al bot ("cerraría con...", "usa la primera imagen como portada") y hacer que el redactor las siga sin publicarlas; verificar con pruebas de detección de modo y de prompt
 
 ## 6. Borrador como PR
 

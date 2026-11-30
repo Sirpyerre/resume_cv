@@ -89,3 +89,19 @@ test("proveedor no soportado o sin clave: error claro", () => {
   assert.throws(() => createAiClient({ ANTHROPIC_API_KEY: "" }), /clave/)
   assert.doesNotThrow(() => createAiClient({ ANTHROPIC_API_KEY: KEY }))
 })
+
+test("con fotos: cada una va rotulada y antes del texto; sin fotos, solo texto", async () => {
+  const { sdk, calls } = fakeSdk({ stop_reason: "end_turn", parsed_output: { title: "x" } })
+  const client = createAnthropicClient(KEY, sdk)
+  await client.generate({ ...req, images: [{ data: "AAA", mediaType: "image/jpeg" }, { data: "BBB", mediaType: "image/jpeg" }] })
+  const content = calls[0].messages[0].content
+  assert.deepEqual(content.map((b: any) => b.type), ["text", "image", "text", "image", "text"])
+  assert.equal(content[0].text, "Foto 1:")
+  assert.equal(content[1].source.media_type, "image/jpeg")
+  assert.equal(content[1].source.data, "AAA")
+  assert.equal(content[2].text, "Foto 2:")
+  assert.equal(content.at(-1).text, "hola", "el texto del usuario va al final")
+
+  await client.generate(req)
+  assert.equal(calls[1].messages[0].content, "hola")
+})

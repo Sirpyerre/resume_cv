@@ -6,11 +6,7 @@ import type { Photo } from "./intake.ts"
 import { buildPostFile } from "./post-file.ts"
 import { toBase64 } from "./telegram.ts"
 
-/**
- * Fotos por post. Cada foto cuesta ~3 subrequests (getFile, descarga, blob) y
- * el plan gratuito permite 50 por invocacion; con 8 el peor caso ronda 38.
- */
-export const MAX_PHOTOS_PER_POST = 8
+export { MAX_PHOTOS_PER_POST } from "./limits.ts"
 
 export type PublishDeps = {
   gh: GithubClient
@@ -59,7 +55,16 @@ function pullBody(draft: Draft, unused: number[]): string {
   return lines.join("\n")
 }
 
-export async function publishDraft(draft: Draft, photos: Photo[], deps: PublishDeps): Promise<PublishResult> {
+/**
+ * `preloaded`: fotos ya descargadas (una por foto, en el mismo orden). Evita
+ * descargar dos veces cuando tambien se enviaron al modelo.
+ */
+export async function publishDraft(
+  draft: Draft,
+  photos: Photo[],
+  deps: PublishDeps,
+  preloaded?: Uint8Array[],
+): Promise<PublishResult> {
   const { gh } = deps
   const slug = draft.frontmatter.slug
   if (!slug) throw new GithubError("El borrador no tiene slug")
@@ -67,7 +72,9 @@ export async function publishDraft(draft: Draft, photos: Photo[], deps: PublishD
   const branch = `post/${slug}`
 
   // Fotos primero: si falla una descarga no se ha escrito nada en GitHub.
-  const bytes = await Promise.all(file.images.map((img) => deps.download(photos[img.index - 1].file_id)))
+  const bytes = await Promise.all(
+    file.images.map((img) => preloaded?.[img.index - 1] ?? deps.download(photos[img.index - 1].file_id)),
+  )
 
   const baseSha = await gh.getBaseSha()
   const baseTree = await gh.getTreeSha(baseSha)

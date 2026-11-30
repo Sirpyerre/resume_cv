@@ -15,36 +15,67 @@ El bot SHALL procesar únicamente mensajes y acciones de los usuarios de Telegra
 - **WHEN** llega una petición al webhook sin el secreto compartido válido
 - **THEN** el sistema la descarta sin procesarla
 
-### Requirement: Creación de borrador desde el chat
-El bot SHALL crear un borrador de entrada a partir del texto y las fotos enviados por el usuario autorizado, tratando como una sola entrada las fotos enviadas juntas en un álbum, y SHALL confirmar la recepción en el chat.
+### Requirement: Sesión de captura de borrador
+El bot SHALL acumular, en una sesión siempre abierta por chat, el texto, las fotos (incluidos álbumes) y los enlaces de video que envíe el usuario autorizado, conservando su orden, y SHALL crear un único borrador con todo lo acumulado cuando el usuario escriba /listo.
 
-#### Scenario: Texto con fotos en álbum
-- **WHEN** el usuario envía un texto y un álbum de fotos
-- **THEN** el bot crea un único borrador que incluye el texto y todas las fotos del álbum
+#### Scenario: Un solo borrador con todo el material
+- **WHEN** el usuario envía un texto, un álbum y fotos sueltas en mensajes distintos y luego escribe /listo
+- **THEN** el bot crea un único borrador que incluye todo ese material, sin importar cuánto tardó entre mensajes
+
+#### Scenario: El orden define la posición de las fotos
+- **WHEN** el usuario envía un texto, una foto y otro texto, y luego /listo
+- **THEN** en el borrador la foto queda entre ambos textos
+
+#### Scenario: Confirmación de cada aporte
+- **WHEN** el usuario envía texto o fotos a la sesión
+- **THEN** el bot confirma lo agregado y cuántos textos y fotos lleva acumulados, sin llamar a la IA
+
+#### Scenario: Sesión nueva tras cerrar
+- **WHEN** el bot recibe /listo y empieza a generar el borrador
+- **THEN** lo que el usuario envíe después se acumula en una sesión nueva e independiente, aunque el borrador anterior aún se esté generando
+
+#### Scenario: Cerrar sin material
+- **WHEN** el usuario escribe /listo sin nada acumulado
+- **THEN** el bot responde indicando qué enviar y no crea borrador
+
+#### Scenario: Material insuficiente
+- **WHEN** el usuario escribe /listo con solo fotos o con muy poco texto
+- **THEN** el bot pide más texto, no llama a la IA y conserva lo acumulado
+
+#### Scenario: Álbum aún llegando
+- **WHEN** el usuario escribe /listo mientras un álbum sigue llegando
+- **THEN** el bot pide esperar unos segundos y no cierra la sesión
+
+#### Scenario: Cancelar
+- **WHEN** el usuario escribe /cancelar
+- **THEN** el bot descarta lo acumulado y no crea borrador
+
+#### Scenario: Sesión vencida
+- **WHEN** pasan 24 horas sin actividad en la sesión
+- **THEN** lo acumulado se descarta y el siguiente mensaje abre una sesión nueva
+
+### Requirement: Mensajes que no son material
+El bot SHALL NOT agregar a la sesión saludos ni preguntas al bot, y SHALL ignorar textos de una o dos palabras mientras la sesión esté vacía, respondiendo con la guía de uso.
 
 #### Scenario: Mensaje sin contenido utilizable
 - **WHEN** el usuario envía un mensaje sin texto ni fotos
-- **THEN** el bot responde indicando qué contenido necesita y no crea borrador
+- **THEN** el bot responde indicando qué contenido necesita y no agrega nada a la sesión
 
-#### Scenario: Fotos sin texto
-- **WHEN** el usuario envía fotos sin texto
-- **THEN** el bot no genera borrador ni llama a la IA, guarda las fotos por un tiempo limitado y pide el texto o las ideas
+#### Scenario: Saludo o pregunta al bot
+- **WHEN** el usuario envía un saludo o una pregunta al bot, como "hola" o "¿quién eres?"
+- **THEN** el bot responde con la guía de uso y no lo agrega a la sesión
 
-#### Scenario: Texto después de fotos guardadas
-- **WHEN** el usuario envía un texto dentro del tiempo de espera, después de haber enviado fotos sin texto
-- **THEN** el borrador incluye esas fotos junto con el texto y las fotos guardadas se eliminan
+#### Scenario: Texto muy corto con la sesión vacía
+- **WHEN** el usuario envía un texto de una o dos palabras, sin comando, con la sesión vacía
+- **THEN** el bot responde con la guía de uso y no lo agrega
 
-#### Scenario: Fotos guardadas vencidas
-- **WHEN** pasa el tiempo de espera sin que llegue texto
-- **THEN** las fotos guardadas se descartan y el siguiente texto crea un borrador sin ellas
-
-#### Scenario: Mensaje corto sin intención de post
-- **WHEN** el usuario envía un saludo, una pregunta al bot o un texto de una o dos palabras, sin comando
-- **THEN** el bot responde con la guía de uso, no llama a la IA ni crea borrador, y conserva las fotos guardadas
+#### Scenario: Texto corto con la sesión en curso
+- **WHEN** la sesión ya tiene material y el usuario envía un texto corto que no es un saludo, como un subtítulo
+- **THEN** el bot lo agrega a la sesión
 
 #### Scenario: Mensaje corto forzado con comando
 - **WHEN** el usuario antepone /redactar o /editar a un texto corto
-- **THEN** el bot lo procesa como material del borrador
+- **THEN** el bot lo agrega a la sesión y fija el modo del borrador
 
 ### Requirement: Sugerencias SEO editables
 El sistema SHALL proponer título, título SEO, descripción, slug, categorías, etiquetas, texto alternativo de imágenes y etiqueta de portada. Si el usuario envía ideas sueltas SHALL redactar el artículo; si envía un texto completo SHALL conservar su redacción.
@@ -60,6 +91,14 @@ El sistema SHALL proponer título, título SEO, descripción, slug, categorías,
 #### Scenario: Modo forzado
 - **WHEN** el usuario indica explícitamente redactar o editar
 - **THEN** el bot usa el modo indicado sin importar la detección automática
+
+#### Scenario: Fotos descritas a partir de lo que se ve
+- **WHEN** el borrador incluye fotos
+- **THEN** la IA recibe las imágenes y propone el texto alternativo de cada una y la etiqueta de portada a partir de lo que se ve, sin identificar personas ni inventar datos
+
+#### Scenario: Indicaciones editoriales del autor
+- **WHEN** el material incluye indicaciones para el bot, como "cerraría con..." o "usa la primera imagen como portada"
+- **THEN** el bot trata el material como ideas, sigue esas indicaciones y no las publica como texto del artículo
 
 #### Scenario: Descripción fuera de rango
 - **WHEN** la descripción propuesta excede 160 caracteres

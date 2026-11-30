@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { detectMode, isSmallTalk, parseCommand, resolveMode } from "./modes.ts"
+import { detectMode, hasEditorialDirections, isSmallTalk, parseCommand, resolveMode } from "./modes.ts"
 
 const words = (n: number) => Array.from({ length: n }, (_, i) => `palabra${i}`).join(" ")
 const paragraphs = (count: number, w: number) => Array.from({ length: count }, () => words(w)).join("\n\n")
@@ -76,4 +76,31 @@ test("isSmallTalk: ideas reales no se bloquean", () => {
 test("isSmallTalk ignora el comando y no marca texto vacio", () => {
   assert.equal(isSmallTalk(""), false)
   assert.equal(isSmallTalk("/redactar hola"), true) // el comando se aplica antes, en el consumidor
+})
+
+test("pedidos al bot: se tratan como ideas (redactor) aunque el texto sea largo y estructurado", () => {
+  const body = paragraphs(5, 60)
+  assert.equal(detectMode(body), "editor", "sin pedidos seria editor")
+  for (const directive of [
+    "Escribe un post acerca de pasar de excel a un proceso automatizado.",
+    "Crea un post sobre sitios web para dentistas",
+    "Redacta un artículo sobre SEO local",
+    "Cerraría con un llamado a la acción.",
+    "Terminaría con una pregunta al lector.",
+    "Usa la primera imagen como portada",
+    "usa la foto 2 como portada",
+  ]) {
+    assert.equal(hasEditorialDirections(directive), true, directive)
+    assert.equal(detectMode(`${directive}\n\n${body}`), "writer", directive)
+  }
+})
+
+test("frases normales de un articulo no se confunden con pedidos al bot", () => {
+  for (const t of [
+    "El proceso empieza con una revisión de los archivos y termina con un reporte.",
+    "La imagen de portada debe pesar menos de 200 KB.",
+    "Muchos negocios cierran con pérdidas el primer año.",
+  ]) {
+    assert.equal(hasEditorialDirections(t), false, t)
+  }
 })

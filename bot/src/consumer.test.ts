@@ -1,157 +1,70 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { handleJob, type Job } from "./consumer.ts"
+import type { AiClient } from "./ai.ts"
+import { AiError } from "./ai.ts"
+import { createDraft, handleJob, prKeyboard, type ConsumerEnv, type Job, type SessionApi } from "./consumer.ts"
+import { fakeGithub, FAKE_TOKEN } from "./fake-github.ts"
 import { REJECT_MESSAGES } from "./intake.ts"
+import { MAX_PHOTOS_PER_POST } from "./limits.ts"
+import { SMALL_TALK_REPLY, START_MESSAGE } from "./modes.ts"
+import type { PublishDeps } from "./publish.ts"
+import { applyOp, type Session } from "./session.ts"
+import { TelegramError } from "./telegram.ts"
 
-type Sent = { chat_id: number; text: string }
+// ---------------------------------------------------------------- infraestructura de prueba
+type Sent = { chat_id: number; text: string; reply_markup?: any }
 
 function setup() {
-  const store = new Map<string, string>()
-  const ttls = new Map<string, number>()
-  const sentMessages: Sent[] = []
+  const sessionStore = new Map<number, Session | null>()
+  let now = 1_000_000
+  const sessions = (chatId: number): SessionApi => ({
+    apply: async (op) => {
+      const r = applyOp(sessionStore.get(chatId) ?? null, op, now)
+      sessionStore.set(chatId, r.session)
+      return r.result
+    },
+  })
+  const sent: Sent[] = []
   const queued: { message: Job; delaySeconds?: number }[] = []
   const real = globalThis.fetch
   globalThis.fetch = (async (_url: string, init: RequestInit) => {
-    sentMessages.push(JSON.parse(String(init.body)))
+    sent.push(JSON.parse(String(init.body)))
     return new Response("{}")
   }) as typeof fetch
-  const env = {
+  let downloads = 0
+  const env: ConsumerEnv = {
     TELEGRAM_BOT_TOKEN: "t",
-    STATE: {
-      get: async (k: string) => store.get(k) ?? null,
-      put: async (k: string, v: string, o?: { expirationTtl?: number }) => {
-        store.set(k, v)
-        if (o?.expirationTtl) ttls.set(k, o.expirationTtl)
-      },
-      delete: async (k: string) => void store.delete(k),
-    },
+    download: async () => (downloads++, new Uint8Array([1, 2, 3])),
+    sessions,
     POST_QUEUE: {
       send: async (message: unknown, options?: { delaySeconds?: number }) => {
         queued.push({ message: message as Job, delaySeconds: options?.delaySeconds })
       },
     },
   }
-  return { env, store, ttls, sentMessages, queued, restore: () => (globalThis.fetch = real) }
+  return {
+    env,
+    sent,
+    queued,
+    sessionStore,
+    downloads: () => downloads,
+    tick: (ms: number) => (now += ms),
+    restore: () => (globalThis.fetch = real),
+    last: () => sent.at(-1)!,
+  }
 }
+type T = ReturnType<typeof setup>
 
-const msg = (extra: Record<string, unknown>): Job => ({
+const CHAT = 42
+const upd = (extra: Record<string, unknown>, chat = CHAT): Job => ({
   kind: "update",
-  update: { message: { from: { id: 1 }, chat: { id: 42 }, ...extra } },
+  update: { message: { from: { id: 1 }, chat: { id: chat }, ...extra } },
 })
-
 const photo = (id: string, size = 1000) => [
   { file_id: `${id}-small`, file_size: 100 },
   { file_id: id, file_size: size },
 ]
-
-test("texto simple: un borrador y una confirmacion con el conteo", async () => {
-  const t = setup()
-  await handleJob(msg({ text: "ideas para un post sobre google maps" }), t.env)
-  t.restore()
-  assert.equal(t.sentMessages.length, 1)
-  assert.match(t.sentMessages[0].text, /7 palabras/)
-  assert.match(t.sentMessages[0].text, /0 foto/)
-})
-
-test("album de 3 fotos: un unico borrador con las 3 fotos y el texto del pie", async () => {
-  const t = setup()
-  const gid = "album-1"
-  await handleJob(msg({ photo: photo("p1"), media_group_id: gid, caption: "mi texto del post" }), t.env)
-  await handleJob(msg({ photo: photo("p2"), media_group_id: gid }), t.env)
-  await handleJob(msg({ photo: photo("p3"), media_group_id: gid }), t.env)
-
-  // Mientras llegan las partes no se responde nada y solo se agenda un flush.
-  assert.equal(t.sentMessages.length, 0)
-  assert.equal(t.queued.length, 1)
-  assert.equal(t.queued[0].message.kind, "flush-group")
-  assert.ok((t.queued[0].delaySeconds ?? 0) > 0)
-
-  await handleJob(t.queued[0].message, t.env)
-  t.restore()
-  assert.equal(t.sentMessages.length, 1, "un unico borrador")
-  assert.match(t.sentMessages[0].text, /3 foto/)
-  assert.match(t.sentMessages[0].text, /4 palabras/)
-  assert.equal(t.store.size, 0, "el buffer se limpia")
-})
-
-test("flush repetido no duplica el borrador", async () => {
-  const t = setup()
-  await handleJob(msg({ photo: photo("p1"), media_group_id: "g" }), t.env)
-  await handleJob(t.queued[0].message, t.env)
-  await handleJob(t.queued[0].message, t.env)
-  t.restore()
-  assert.equal(t.sentMessages.length, 1)
-})
-
-test("dos albumes distintos no se mezclan", async () => {
-  const t = setup()
-  await handleJob(msg({ photo: photo("a1"), media_group_id: "A", caption: "texto del album A" }), t.env)
-  await handleJob(msg({ photo: photo("b1"), media_group_id: "B", caption: "texto del album B" }), t.env)
-  await handleJob(msg({ photo: photo("b2"), media_group_id: "B" }), t.env)
-  for (const q of t.queued) await handleJob(q.message, t.env)
-  t.restore()
-  const texts = t.sentMessages.map((m) => m.text).sort()
-  assert.match(texts[0], /1 foto/)
-  assert.match(texts[1], /2 foto/)
-})
-
-test("mensaje vacio: pide contenido y no crea borrador", async () => {
-  const t = setup()
-  await handleJob(msg({}), t.env)
-  t.restore()
-  assert.equal(t.sentMessages[0].text, REJECT_MESSAGES.empty)
-})
-
-test("video adjunto: indica subirlo a YouTube", async () => {
-  const t = setup()
-  await handleJob(msg({ video: { file_id: "v", file_size: 5000 } }), t.env)
-  t.restore()
-  assert.equal(t.sentMessages[0].text, REJECT_MESSAGES.video)
-  assert.match(t.sentMessages[0].text, /YouTube/)
-})
-
-test("video pesado tambien se redirige a YouTube", async () => {
-  const t = setup()
-  await handleJob(msg({ video: { file_id: "v", file_size: 90 * 1024 * 1024 } }), t.env)
-  t.restore()
-  assert.equal(t.sentMessages[0].text, REJECT_MESSAGES.video)
-})
-
-test("foto de mas de 20 MB: se rechaza con mensaje claro", async () => {
-  const t = setup()
-  await handleJob(msg({ photo: photo("big", 25 * 1024 * 1024) }), t.env)
-  t.restore()
-  assert.equal(t.sentMessages[0].text, REJECT_MESSAGES.too_large)
-})
-
-test("documento o sticker: tipo no soportado", async () => {
-  const t = setup()
-  await handleJob(msg({ document: { file_id: "d" } }), t.env)
-  await handleJob(msg({ sticker: { file_id: "s" } }), t.env)
-  t.restore()
-  assert.equal(t.sentMessages[0].text, REJECT_MESSAGES.unsupported)
-  assert.equal(t.sentMessages[1].text, REJECT_MESSAGES.unsupported)
-})
-
-test("enlace de YouTube en el texto se cuenta como video", async () => {
-  const t = setup()
-  await handleJob(msg({ text: "mira https://youtu.be/dQw4w9WgXcQ y listo" }), t.env)
-  t.restore()
-  assert.match(t.sentMessages[0].text, /1 video/)
-})
-
-test("botones (callback_query) se ignoran por ahora", async () => {
-  const t = setup()
-  await handleJob({ kind: "update", update: { callback_query: { from: { id: 1 } } } }, t.env)
-  t.restore()
-  assert.equal(t.sentMessages.length, 0)
-})
-
-// ---------- modo, /start e IA (tareas 5.x) ----------
-import type { AiClient } from "./ai.ts"
-import { AiError } from "./ai.ts"
-import { START_MESSAGE } from "./modes.ts"
-import { TelegramError } from "./telegram.ts"
+const IDEAS = "ideas para un post sobre excel y reportes"
 
 const okMeta = {
   title: "Titulo de prueba",
@@ -163,203 +76,20 @@ const okMeta = {
   coverPhoto: null,
   coverLabel: "",
   photoAlts: [],
-  body: "Cuerpo con [CONFIRMAR: precio].",
+  body: "Cuerpo del post.",
 }
-const fakeAi = (impl: () => unknown): AiClient => ({ generate: async () => impl() as any })
 
-test("/start responde con la guia de uso y no crea borrador", async () => {
-  const t = setup()
-  await handleJob(msg({ text: "/start" }), t.env)
-  t.restore()
-  assert.equal(t.sentMessages.length, 1)
-  assert.equal(t.sentMessages[0].text, START_MESSAGE)
-})
-
-test("ideas sueltas: se anuncia el modo redactor", async () => {
-  const t = setup()
-  await handleJob(msg({ text: "ideas para un post sobre google maps" }), t.env)
-  t.restore()
-  assert.match(t.sentMessages[0].text, /redactar el artículo/)
-})
-
-test("texto largo y estructurado: se anuncia el modo editor", async () => {
-  const t = setup()
-  const parrafo = Array.from({ length: 60 }, (_, i) => `palabra${i}`).join(" ")
-  await handleJob(msg({ text: [parrafo, parrafo, parrafo, parrafo].join("\n\n") }), t.env)
-  t.restore()
-  assert.match(t.sentMessages[0].text, /conservar tu texto/)
-})
-
-test("/editar fuerza el modo editor y /redactar el redactor", async () => {
-  const t = setup()
-  await handleJob(msg({ text: "/editar nota corta" }), t.env)
-  await handleJob(msg({ text: "/redactar " + Array.from({ length: 300 }, () => "x").join(" ") }), t.env)
-  t.restore()
-  assert.match(t.sentMessages[0].text, /conservar tu texto/)
-  assert.match(t.sentMessages[1].text, /redactar el artículo/)
-})
-
-test("comando sin contenido: pide el material y no llama a la IA", async () => {
-  const t = setup()
-  let aiCalls = 0
-  await handleJob(msg({ text: "/redactar" }), { ...t.env, ai: fakeAi(() => (aiCalls++, okMeta)) })
-  t.restore()
-  assert.equal(t.sentMessages[0].text, REJECT_MESSAGES.empty)
-  assert.equal(aiCalls, 0)
-})
-
-test("sin clave de IA solo confirma la recepcion", async () => {
-  const t = setup()
-  await handleJob(msg({ text: "ideas para un post" }), t.env)
-  t.restore()
-  assert.equal(t.sentMessages.length, 1)
-})
-
-test("con IA: manda el resumen con las marcas por confirmar", async () => {
-  const t = setup()
-  await handleJob(msg({ text: "ideas para un post" }), { ...t.env, ai: fakeAi(() => okMeta) })
-  t.restore()
-  assert.equal(t.sentMessages.length, 2)
-  assert.match(t.sentMessages[1].text, /Borrador generado/)
-  assert.match(t.sentMessages[1].text, /titulo-de-prueba/)
-  assert.match(t.sentMessages[1].text, /\[CONFIRMAR: precio\]/)
-})
-
-test("fallo de IA: mensaje claro, sin credenciales y sin reintentos", async () => {
-  const t = setup()
-  const failing = fakeAi(() => {
-    throw new AiError("La API de IA respondió con el código 529")
-  })
-  await handleJob(msg({ text: "ideas para un post" }), { ...t.env, ai: failing })
-  t.restore()
-  assert.match(t.sentMessages[1].text, /No pude generar el borrador/)
-  assert.match(t.sentMessages[1].text, /529/)
-})
-
-test("error inesperado: mensaje generico que no expone el detalle", async () => {
-  const t = setup()
-  const boom = fakeAi(() => {
-    throw new Error("secreto interno sk-ant-api03-ABCDEF")
-  })
-  await handleJob(msg({ text: "ideas para un post" }), { ...t.env, ai: boom })
-  t.restore()
-  assert.match(t.sentMessages[1].text, /error inesperado/)
-  assert.ok(!t.sentMessages[1].text.includes("sk-ant"))
-})
-
-// ---------- 4.5: fotos sin texto ----------
-const countingAi = () => {
-  const requests: { user: string }[] = []
+/** IA simulada que registra cada peticion. */
+function fakeAi(impl: (r: any) => unknown = () => okMeta) {
+  const requests: any[] = []
   const ai: AiClient = {
     generate: async (r: any) => {
-      requests.push({ user: r.user })
-      return okMeta as any
+      requests.push(r)
+      return impl(r) as any
     },
   }
   return { ai, requests }
 }
-
-test("foto sola: se guarda, no llama a la IA y pide el texto", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  await handleJob(msg({ photo: photo("p1") }), { ...t.env, ai })
-  t.restore()
-  assert.equal(requests.length, 0)
-  assert.equal(t.sentMessages.length, 1)
-  assert.match(t.sentMessages[0].text, /Guardé 1 foto/)
-  assert.ok(t.store.has("pending:42"))
-  assert.equal(t.ttls.get("pending:42"), 15 * 60, "vence a los 15 minutos")
-})
-
-test("foto y luego texto: el borrador incluye la foto y se limpia lo guardado", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  const env = { ...t.env, ai }
-  await handleJob(msg({ photo: photo("p1") }), env)
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), env)
-  t.restore()
-  assert.match(t.sentMessages[1].text, /1 foto\(s\)/)
-  assert.equal(requests.length, 1)
-  assert.match(requests[0].user, /Fotos adjuntas: 1/)
-  assert.equal(t.store.has("pending:42"), false)
-})
-
-test("dos fotos sueltas y luego texto: se unen las dos", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  const env = { ...t.env, ai }
-  await handleJob(msg({ photo: photo("p1") }), env)
-  await handleJob(msg({ photo: photo("p2") }), env)
-  assert.match(t.sentMessages[1].text, /Guardé 2 foto/)
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), env)
-  t.restore()
-  assert.match(requests[0].user, /Fotos adjuntas: 2/)
-})
-
-test("album sin pie y luego texto: las fotos del album se unen al texto", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  const env = { ...t.env, ai }
-  for (const id of ["a", "b", "c"]) await handleJob(msg({ photo: photo(id), media_group_id: "G" }), env)
-  await handleJob(t.queued[0].message, env)
-  assert.match(t.sentMessages[0].text, /Guardé 3 foto/)
-  await handleJob(msg({ text: "ideas del post" }), env)
-  t.restore()
-  assert.match(requests[0].user, /Fotos adjuntas: 3/)
-})
-
-test("comando sin contenido no consume las fotos guardadas", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  const env = { ...t.env, ai }
-  await handleJob(msg({ photo: photo("p1") }), env)
-  await handleJob(msg({ text: "/redactar" }), env)
-  assert.equal(t.sentMessages[1].text, REJECT_MESSAGES.empty)
-  assert.ok(t.store.has("pending:42"), "la foto sigue en espera")
-  await handleJob(msg({ text: "/redactar ideas del post" }), env)
-  t.restore()
-  assert.match(requests[0].user, /Fotos adjuntas: 1/)
-})
-
-test("foto con pie de texto: borrador inmediato", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  await handleJob(msg({ photo: photo("p1"), caption: "mi texto sobre el proceso con excel" }), { ...t.env, ai })
-  t.restore()
-  assert.equal(requests.length, 1)
-  assert.equal(t.store.has("pending:42"), false)
-})
-
-test("texto sin fotos guardadas (o ya vencidas): borrador sin fotos", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), { ...t.env, ai })
-  t.restore()
-  assert.match(requests[0].user, /Fotos adjuntas: 0/)
-})
-
-test("las fotos en espera no se mezclan entre chats", async () => {
-  const t = setup()
-  const { ai, requests } = countingAi()
-  const env = { ...t.env, ai }
-  await handleJob(msg({ photo: photo("p1") }), env)
-  await handleJob({ kind: "update", update: { message: { from: { id: 1 }, chat: { id: 99 }, text: "ideas para un post sobre excel" } } }, env)
-  t.restore()
-  assert.match(requests[0].user, /Fotos adjuntas: 0/)
-  assert.ok(t.store.has("pending:42"))
-})
-
-test("hay un tope de fotos en espera", async () => {
-  const t = setup()
-  for (let i = 0; i < 12; i++) await handleJob(msg({ photo: photo(`p${i}`) }), t.env)
-  t.restore()
-  assert.equal(JSON.parse(t.store.get("pending:42")!).length, 8)
-})
-
-// ---------- 6.x: PR con vista previa ----------
-import { fakeGithub, FAKE_TOKEN } from "./fake-github.ts"
-import { GithubClient } from "./github.ts"
-import type { PublishDeps } from "./publish.ts"
 
 function withGithub(fail?: Parameters<typeof fakeGithub>[0]) {
   const g = fakeGithub(fail)
@@ -372,166 +102,435 @@ function withGithub(fail?: Parameters<typeof fakeGithub>[0]) {
   return { ...g, publishDeps, downloads: () => downloads }
 }
 
+async function send(t: T, env: ConsumerEnv, ...extras: Record<string, unknown>[]) {
+  for (const e of extras) await handleJob(upd(e), env)
+}
+const say = (text: string) => ({ text })
+
+// ---------------------------------------------------------------- rechazos de entrada
+test("mensaje vacio, video, foto de mas de 20 MB y documentos: mensajes claros", async () => {
+  const t = setup()
+  await send(
+    t,
+    t.env,
+    {},
+    { video: { file_id: "v", file_size: 90 * 1024 * 1024 } },
+    { photo: photo("big", 25 * 1024 * 1024) },
+    { document: { file_id: "d" } },
+  )
+  t.restore()
+  assert.deepEqual(
+    t.sent.map((m) => m.text),
+    [REJECT_MESSAGES.empty, REJECT_MESSAGES.video, REJECT_MESSAGES.too_large, REJECT_MESSAGES.unsupported],
+  )
+  assert.equal(t.sessionStore.size, 0, "nada se agrega a la sesion")
+})
+
+test("los botones (callback_query) se ignoran por ahora", async () => {
+  const t = setup()
+  await handleJob({ kind: "update", update: { callback_query: { from: { id: 1 } } } }, t.env)
+  t.restore()
+  assert.equal(t.sent.length, 0)
+})
+
+// ---------------------------------------------------------------- /start y filtros
+test("/start responde la guia y no toca la sesion", async () => {
+  const t = setup()
+  await send(t, t.env, say("/start"))
+  t.restore()
+  assert.equal(t.sent[0].text, START_MESSAGE)
+  assert.match(START_MESSAGE, /\/listo/)
+  assert.equal(t.sessionStore.size, 0)
+})
+
+test("/start seguido de texto agrega ese texto en lugar de mostrar la guia", async () => {
+  const t = setup()
+  await send(t, t.env, say(`/start ${IDEAS}`))
+  t.restore()
+  assert.match(t.sent[0].text, /^Agregado\. Llevas 1 texto\(s\) y 0 foto\(s\)\./)
+  assert.notEqual(t.sent[0].text, START_MESSAGE)
+})
+
+test("saludos y preguntas al bot reciben la guia y no se agregan", async () => {
+  const t = setup()
+  await send(t, t.env, say("hola"), say("¿Quién eres?"), say("gracias"), say("prueba"))
+  t.restore()
+  assert.ok(t.sent.every((m) => m.text === SMALL_TALK_REPLY))
+  assert.equal(t.sessionStore.get(CHAT) ?? null, null)
+})
+
+// ---------------------------------------------------------------- acumulacion
+test("cada aporte se confirma con los conteos y NO llama a la IA", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  const env = { ...t.env, ai }
+  await send(t, env, say(IDEAS), { photo: photo("p1") }, say("Otro parrafo con mas detalles del post."))
+  t.restore()
+  assert.match(t.sent[0].text, /Llevas 1 texto\(s\) y 0 foto\(s\)/)
+  assert.match(t.sent[1].text, /Llevas 1 texto\(s\) y 1 foto\(s\)/)
+  assert.match(t.sent[2].text, /Llevas 2 texto\(s\) y 1 foto\(s\)/)
+  assert.match(t.sent[2].text, /\/listo/)
+  assert.equal(requests.length, 0)
+})
+
+test("/listo: un unico borrador con todo, en orden, con las fotos en su lugar", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  await send(t, { ...t.env, ai }, say("Primer parrafo con las ideas del post."), { photo: photo("p1") }, say("Segundo parrafo despues de la foto."), say("/listo"))
+  t.restore()
+  assert.equal(requests.length, 1)
+  assert.match(requests[0].user, /Primer parrafo[\s\S]*\{\{foto:1\}\}[\s\S]*Segundo parrafo/)
+  assert.match(requests[0].user, /Fotos adjuntas: 1/)
+})
+
+test("texto primero y foto mucho despues (tu caso): mismo borrador sin importar el tiempo", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  const env = { ...t.env, ai }
+  await send(t, env, say(IDEAS))
+  t.tick(2 * 60 * 60 * 1000) // 2 horas
+  await send(t, env, { photo: photo("p1") }, say("/listo"))
+  t.restore()
+  assert.equal(requests.length, 1)
+  assert.match(requests[0].user, /Fotos adjuntas: 1/)
+})
+
+test("foto con pie: la foto va primero y el pie queda como texto a continuacion", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  await send(t, { ...t.env, ai }, { photo: photo("p1"), caption: "Automatizando reportes de excel hoy" }, say("/listo"))
+  t.restore()
+  assert.match(requests[0].user, /\{\{foto:1\}\}\n\nAutomatizando reportes de excel hoy/)
+})
+
+test("album: no responde mientras llega, agenda un solo cierre y /listo espera", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  const env = { ...t.env, ai }
+  await send(t, env, say(IDEAS))
+  t.sent.length = 0
+  for (const id of ["a", "b", "c"]) await handleJob(upd({ photo: photo(id), media_group_id: "G" }), env)
+  assert.equal(t.sent.length, 0)
+  assert.equal(t.queued.length, 1)
+  assert.equal(t.queued[0].message.kind, "flush-group")
+  assert.ok((t.queued[0].delaySeconds ?? 0) > 0)
+
+  await send(t, env, say("/listo"))
+  assert.match(t.last().text, /llegando las fotos de un álbum/)
+  assert.equal(requests.length, 0, "no se genero nada")
+
+  await handleJob(t.queued[0].message, env)
+  assert.match(t.last().text, /Agregado: álbum de 3 foto\(s\)/)
+  await send(t, env, say("/listo"))
+  t.restore()
+  assert.match(requests[0].user, /Fotos adjuntas: 3/)
+})
+
+test("/cancelar descarta lo acumulado", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  const env = { ...t.env, ai }
+  await send(t, env, say(IDEAS), { photo: photo("p1") }, say("/cancelar"))
+  assert.match(t.last().text, /Descarté 1 texto\(s\) y 1 foto\(s\)/)
+  await send(t, env, say("/listo"))
+  t.restore()
+  assert.match(t.last().text, /No hay nada acumulado/)
+  assert.equal(requests.length, 0)
+})
+
+test("/listo sin material o con poco texto: avisa y conserva lo acumulado", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  const env = { ...t.env, ai }
+  await send(t, env, say("/listo"))
+  assert.match(t.last().text, /No hay nada acumulado/)
+  await send(t, env, { photo: photo("p1") }, say("/listo"))
+  assert.match(t.last().text, /Necesito un poco más de texto/)
+  assert.equal(requests.length, 0)
+  await send(t, env, say(IDEAS), say("/listo"))
+  t.restore()
+  assert.equal(requests.length, 1, "la foto acumulada antes no se perdio")
+  assert.match(requests[0].user, /Fotos adjuntas: 1/)
+})
+
+test("sin IA configurada: /listo avisa y NO cierra la sesion", async () => {
+  const t = setup()
+  await send(t, t.env, say(IDEAS), say("/listo"))
+  t.restore()
+  assert.match(t.last().text, /no tengo la IA configurada/)
+  assert.equal(t.sessionStore.get(CHAT)?.segments.length, 1)
+})
+
+// ---------------------------------------------------------------- posts consecutivos
+test("tras /listo se puede escribir otro post de inmediato, sin mezclar contenido", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  const env = { ...t.env, ai }
+  await send(t, env, say("Primer post sobre excel y sus reportes mensuales."), { photo: photo("p1") }, say("/listo"))
+  assert.match(t.last().text, /Ya puedes empezar el siguiente post/)
+  await send(t, env, say("Segundo post sobre sitios web para dentistas."), say("/listo"))
+  t.restore()
+  assert.equal(requests.length, 2)
+  assert.ok(!requests[1].user.includes("excel"), "el segundo post no arrastra el primero")
+  assert.match(requests[1].user, /Fotos adjuntas: 0/)
+})
+
+// ---------------------------------------------------------------- modo
+test("/editar fija el modo editor; /redactar el redactor", async () => {
+  const t = setup()
+  const a = fakeAi(() => ({ ...okMeta, suggestions: [] }))
+  await send(t, { ...t.env, ai: a.ai }, say("/editar"), say("Texto completo del autor que debe conservarse tal cual."), say("/listo"))
+  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /conservar tu texto/)
+  assert.equal(a.requests[0].model, "claude-haiku-5-5", "el editor usa el modelo economico")
+
+  const t2 = setup()
+  const b = fakeAi()
+  await send(t2, { ...t2.env, ai: b.ai }, say("/redactar " + IDEAS), say("/listo"))
+  t.restore()
+  t2.restore()
+  assert.match(t2.sent.find((m) => m.text.startsWith("Recibido"))!.text, /redactar el artículo/)
+  assert.equal(b.requests[0].model, "claude-sonnet-5-5")
+})
+
+test("sin comando: texto largo y estructurado -> editor", async () => {
+  const t = setup()
+  const a = fakeAi(() => ({ ...okMeta, suggestions: [] }))
+  const parrafo = Array.from({ length: 60 }, (_, i) => `palabra${i}`).join(" ")
+  await send(t, { ...t.env, ai: a.ai }, say(`${parrafo}\n\n${parrafo}\n\n${parrafo}\n\n${parrafo}`), say("/listo"))
+  t.restore()
+  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /conservar tu texto/)
+})
+
+test("las fotos no cuentan como parrafos al detectar el modo", async () => {
+  const t = setup()
+  const a = fakeAi()
+  const env = { ...t.env, ai: a.ai }
+  await send(t, env, say(IDEAS), { photo: photo("a") }, { photo: photo("b") }, { photo: photo("c") }, { photo: photo("d") }, say("/listo"))
+  t.restore()
+  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /redactar el artículo/)
+})
+
+// ---------------------------------------------------------------- tope de fotos
+test("mas de 8 fotos: se avisa al agregar, se usan 8 y no se descargan mas", async () => {
+  const t = setup()
+  const g = withGithub()
+  const alts = Array(MAX_PHOTOS_PER_POST).fill("alt")
+  const body = alts.map((_, i) => `{{foto:${i + 1}}}`).join("\n\n")
+  const { ai } = fakeAi(() => ({ ...okMeta, body, coverPhoto: 1, coverLabel: "c", photoAlts: alts }))
+  const env = { ...t.env, ai, publishDeps: g.publishDeps }
+  await send(t, env, say(IDEAS))
+  for (let i = 0; i < MAX_PHOTOS_PER_POST + 2; i++) await send(t, env, { photo: photo(`p${i}`) })
+  assert.match(t.last().text, /Solo caben 8 fotos/)
+  await send(t, env, say("/listo"))
+  t.restore()
+  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /descarté 2/)
+  assert.equal(g.downloads(), MAX_PHOTOS_PER_POST)
+})
+
+// ---------------------------------------------------------------- PR
 test("con GitHub: crea el PR y manda enlaces, vista previa y botones", async () => {
   const t = setup()
   const g = withGithub()
-  await handleJob(msg({ text: "ideas para un post" }), { ...t.env, ai: fakeAi(() => okMeta), publishDeps: g.publishDeps })
+  const { ai } = fakeAi()
+  await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), say("/listo"))
   t.restore()
-  const last: any = t.sentMessages.at(-1)
+  const last = t.last()
   assert.match(last.text, /Borrador listo para revisar/)
   assert.match(last.text, /https:\/\/github\.com\/o\/r\/pull\/42/)
   assert.match(last.text, /deploy-preview-42--mi-sitio\.netlify\.app\/blog\/titulo-de-prueba\//)
-  const buttons = last.reply_markup.inline_keyboard[0].map((b: any) => [b.text, b.callback_data])
-  assert.deepEqual(buttons, [
-    ["Aprobar", "approve:42"],
-    ["Editar", "edit:42"],
-    ["Rechazar", "reject:42"],
-  ])
-  assert.ok(g.calls.some((c) => c.path === "/pulls"))
+  assert.deepEqual(last.reply_markup, prKeyboard(42))
+  assert.deepEqual(
+    last.reply_markup.inline_keyboard[0].map((b: any) => b.callback_data),
+    ["approve:42", "edit:42", "reject:42"],
+  )
 })
 
 test("con datos por confirmar el PR queda como borrador y el chat lo dice", async () => {
   const t = setup()
   const g = withGithub()
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), { ...t.env, ai: fakeAi(() => okMeta), publishDeps: g.publishDeps })
+  const { ai } = fakeAi(() => ({ ...okMeta, body: "Cuesta [CONFIRMAR: precio]." }))
+  await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), say("/listo"))
   t.restore()
   assert.equal(g.calls.find((c) => c.path === "/pulls")!.body.draft, true)
-  assert.match((t.sentMessages.at(-1) as any).text, /quedó como borrador/)
+  assert.match(t.last().text, /quedó como borrador/)
 })
 
 test("slug repetido con un archivo o una rama pendiente: se genera uno distinto", async () => {
   const t = setup()
   const g = withGithub()
-  const dup = { ...okMeta, slug: "pendiente", body: "Cuerpo." }
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), { ...t.env, ai: fakeAi(() => dup), publishDeps: g.publishDeps })
+  const { ai } = fakeAi(() => ({ ...okMeta, slug: "pendiente" }))
+  await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), say("/listo"))
   t.restore()
   assert.equal(g.calls.find((c) => c.path === "/pulls")!.body.head, "post/pendiente-2")
 })
 
-test("foto guardada y luego texto: la imagen viaja en el commit", async () => {
+test("las fotos viajan en el commit", async () => {
   const t = setup()
   const g = withGithub()
-  const env = { ...t.env, ai: fakeAi(() => ({ ...okMeta, coverPhoto: 1, coverLabel: "Portada", photoAlts: ["Foto"], body: "Cuerpo." })), publishDeps: g.publishDeps }
-  await handleJob(msg({ photo: photo("p1") }), env)
-  await handleJob(msg({ text: "ideas del post" }), env)
+  const { ai } = fakeAi(() => ({
+    ...okMeta,
+    coverPhoto: 1,
+    coverLabel: "Portada",
+    photoAlts: ["Portada", "Detalle"],
+    body: "Intro.\n\n{{foto:2}}\n\nFin.",
+  }))
+  await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), { photo: photo("p1") }, say("Texto entre las dos fotos del post."), { photo: photo("p2") }, say("/listo"))
   t.restore()
   const tree = g.calls.find((c) => c.path === "/git/trees")!.body
-  assert.ok(tree.tree.some((e: any) => e.path === "public/images/posts/titulo-de-prueba-1.jpg"))
-  assert.equal(g.downloads(), 1)
+  const paths = tree.tree.map((e: any) => e.path)
+  assert.ok(paths.includes("public/images/posts/titulo-de-prueba-1.jpg"))
+  assert.ok(paths.includes("public/images/posts/titulo-de-prueba-2.jpg"))
+  assert.equal(g.downloads(), 2)
 })
 
-test("mas de 8 fotos: se usan 8, se avisa y no se descargan mas", async () => {
+// ---------------------------------------------------------------- fallos y restauracion
+test("falla de la IA: se avisa, no se crea PR y el material vuelve a la sesion", async () => {
   const t = setup()
   const g = withGithub()
-  const alts = Array(8).fill("alt")
-  const body = alts.map((_, i) => `{{foto:${i + 1}}}`).join("\n\n")
-  const env = { ...t.env, ai: fakeAi(() => ({ ...okMeta, body, coverPhoto: 1, coverLabel: "c", photoAlts: alts })), publishDeps: g.publishDeps }
-  const photos12 = Array.from({ length: 12 }, (_, i) => ({ file_id: `f${i}`, file_size: 100 }))
-  const { createDraft } = await import("./consumer.ts")
-  await createDraft({ chatId: 42, text: "ideas para un post sobre excel", photos: photos12, youtubeIds: [] }, env)
+  let fail = true
+  const { ai } = fakeAi(() => {
+    if (fail) throw new AiError("La API de IA respondió con el código 529")
+    return okMeta
+  })
+  const env = { ...t.env, ai, publishDeps: g.publishDeps }
+  await send(t, env, say(IDEAS), { photo: photo("p1") }, say("/listo"))
+  const texts = t.sent.map((m) => m.text)
+  assert.ok(texts.some((x) => /No pude generar el borrador: .*529/.test(x)))
+  assert.match(t.last().text, /sigue guardado/)
+  assert.ok(!g.calls.some((c) => c.method !== "GET"), "ninguna escritura en GitHub")
+
+  fail = false
+  await send(t, env, say("/listo"))
   t.restore()
-  assert.match(t.sentMessages[0].text, /primeras 8 fotos; descarté 4/)
-  assert.equal(g.downloads(), 8)
+  assert.match(t.last().text, /Borrador listo para revisar/)
 })
 
-test("falla de GitHub: mensaje claro, sin token y sin rama huerfana", async () => {
+test("falla de GitHub: mensaje claro, sin token, rama limpiada y material restaurado", async () => {
   const t = setup()
   const g = withGithub((m, p) => (p === "/pulls" ? { status: 500, message: "boom" } : undefined))
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), { ...t.env, ai: fakeAi(() => okMeta), publishDeps: g.publishDeps })
+  const { ai } = fakeAi()
+  await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), say("/listo"))
   t.restore()
-  const last = (t.sentMessages.at(-1) as any).text
-  assert.match(last, /No pude crear el PR/)
-  assert.ok(!last.includes(FAKE_TOKEN))
+  const all = t.sent.map((m) => m.text).join("\n")
+  assert.match(all, /No pude crear el PR/)
+  assert.ok(!all.includes(FAKE_TOKEN))
   assert.ok(g.calls.some((c) => c.method === "DELETE"), "la rama se limpia")
+  assert.match(t.last().text, /sigue guardado/)
 })
 
 test("falla de descarga de foto: se avisa y no se escribe nada en GitHub", async () => {
   const t = setup()
   const g = withGithub()
-  const deps: PublishDeps = { ...g.publishDeps, download: async () => { throw new TelegramError("No se pudo descargar la foto de Telegram") } }
-  await handleJob(msg({ photo: photo("p1"), caption: "ideas para un post sobre excel" }), { ...t.env, ai: fakeAi(() => ({ ...okMeta, coverPhoto: 1, coverLabel: "c", photoAlts: ["a"] })), publishDeps: deps })
+  const deps: PublishDeps = {
+    ...g.publishDeps,
+    download: async () => {
+      throw new TelegramError("No se pudo descargar la foto de Telegram")
+    },
+  }
+  const { ai } = fakeAi(() => ({ ...okMeta, coverPhoto: 1, coverLabel: "c", photoAlts: ["a"] }))
+  await send(t, { ...t.env, ai, publishDeps: deps }, say(IDEAS), { photo: photo("p1") }, say("/listo"))
   t.restore()
-  assert.match((t.sentMessages.at(-1) as any).text, /No pude crear el PR: No se pudo descargar la foto/)
-  assert.ok(!g.calls.some((c) => c.method !== "GET"), "ninguna escritura")
-})
-
-test("falla de la IA con GitHub configurado: no se crea PR ni rama", async () => {
-  const t = setup()
-  const g = withGithub()
-  const failing = fakeAi(() => { throw new AiError("La API de IA respondió con el código 529") })
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), { ...t.env, ai: failing, publishDeps: g.publishDeps })
-  t.restore()
-  assert.match((t.sentMessages.at(-1) as any).text, /No pude generar el borrador/)
+  // La descarga ocurre antes de llamar a la IA: si falla, no se gasta IA ni se escribe en GitHub.
+  assert.ok(t.sent.some((m) => /No pude generar el borrador: No se pudo descargar la foto/.test(m.text)))
   assert.ok(!g.calls.some((c) => c.method !== "GET"))
 })
 
-test("token de GitHub sin repo o sitio: error de configuracion claro", async () => {
+test("si ya empezaste otro post mientras fallaba el anterior, no se mezclan: aviso claro", async () => {
   const t = setup()
-  await handleJob(msg({ text: "ideas para un post sobre excel" }), { ...t.env, ai: fakeAi(() => okMeta), GITHUB_TOKEN: "x" })
+  const { ai } = fakeAi(() => {
+    // Mientras la IA "tarda", llega el primer mensaje del post siguiente.
+    t.sessionStore.set(CHAT, { segments: [{ t: "text", text: "post nuevo ya empezado" }], updatedAt: 1_000_000 })
+    throw new AiError("La API de IA respondió con el código 529")
+  })
+  await send(t, { ...t.env, ai }, say(IDEAS), say("/listo"))
   t.restore()
-  assert.match((t.sentMessages.at(-1) as any).text, /GITHUB_REPO o NETLIFY_SITE/)
+  assert.match(t.last().text, /No pude restaurar tu material/)
+  assert.equal(t.sessionStore.get(CHAT)?.segments.length, 1, "el post nuevo queda intacto")
 })
 
-// ---------- 4.6: mensajes cortos ----------
-import { SMALL_TALK_REPLY } from "./modes.ts"
+test("error inesperado: mensaje generico que no expone el detalle", async () => {
+  const t = setup()
+  const { ai } = fakeAi(() => {
+    throw new Error("secreto interno sk-ant-api03-ABCDEF")
+  })
+  await send(t, { ...t.env, ai }, say(IDEAS), say("/listo"))
+  t.restore()
+  const all = t.sent.map((m) => m.text).join("\n")
+  assert.match(all, /error inesperado/)
+  assert.ok(!all.includes("sk-ant"))
+})
 
-test("saludo: responde la guia, no llama a la IA ni crea borrador", async () => {
+test("token de GitHub sin repo o sitio: error de configuracion claro y material conservado", async () => {
+  const t = setup()
+  const { ai } = fakeAi()
+  await send(t, { ...t.env, ai, GITHUB_TOKEN: "x" }, say(IDEAS), say("/listo"))
+  t.restore()
+  assert.ok(t.sent.some((m) => /GITHUB_REPO o NETLIFY_SITE/.test(m.text)))
+  assert.match(t.last().text, /sigue guardado/)
+})
+
+test("createDraft sin texto ni fotos devuelve false", async () => {
+  const t = setup()
+  const ok = await createDraft({ chatId: CHAT, text: "  ", photos: [], youtubeIds: [] }, t.env)
+  t.restore()
+  assert.equal(ok, false)
+})
+
+// ---------------------------------------------------------------- reintentos de la cola
+test("si la cola reintenta un mensaje (fallo despues de guardarlo), no se duplica el aporte", async () => {
+  const t = setup()
+  const { ai, requests } = fakeAi()
+  const env = { ...t.env, ai }
+  const job = upd({ message_id: 77, text: IDEAS })
+  await handleJob(job, env)
+  await handleJob(job, env) // reintento
+  await handleJob(job, env) // otro reintento
+  await send(t, env, say("/listo"))
+  t.restore()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].user.split(IDEAS).length - 1, 1, "el texto aparece una sola vez")
+  // Cada reintento vuelve a confirmar (la confirmacion anterior pudo no llegar).
+  assert.equal(t.sent.filter((m) => m.text.startsWith("Agregado")).length, 3)
+})
+
+// ---------------------------------------------------------------- fotos para el modelo
+test("las fotos se descargan UNA sola vez: van al modelo y se reutilizan en el commit", async () => {
   const t = setup()
   const g = withGithub()
-  let aiCalls = 0
-  await handleJob(msg({ text: "hola" }), { ...t.env, ai: fakeAi(() => (aiCalls++, okMeta)), publishDeps: g.publishDeps })
+  const { ai, requests } = fakeAi(() => ({
+    ...okMeta,
+    coverPhoto: 1,
+    coverLabel: "Un escritorio con una laptop",
+    photoAlts: ["Laptop con una hoja de calculo", "Tablet con un inventario"],
+    body: "Intro.\n\n{{foto:2}}\n\nFin.",
+  }))
+  const env = { ...t.env, ai, publishDeps: g.publishDeps }
+  await send(t, env, say(IDEAS), { photo: photo("p1") }, { photo: photo("p2") }, say("/listo"))
   t.restore()
-  assert.equal(t.sentMessages.length, 1)
-  assert.equal(t.sentMessages[0].text, SMALL_TALK_REPLY)
-  assert.equal(aiCalls, 0)
-  assert.equal(g.calls.length, 0)
+  assert.equal(g.downloads(), 2, "dos fotos, dos descargas (no cuatro)")
+  assert.equal(requests[0].images.length, 2)
+  assert.equal(requests[0].images[0].mediaType, "image/jpeg")
+  assert.ok(requests[0].images[0].data.length > 0)
+  const blobs = g.calls.filter((c) => c.path === "/git/blobs")
+  assert.equal(blobs.length, 2)
+  assert.ok(!t.sent.map((m) => m.text).join("\n").includes("describir foto"), "ya no quedan marcas de foto")
 })
 
-test("pregunta al bot (con acento y signos): misma guia, sin IA", async () => {
+test("sin fotos no se descarga nada ni se mandan imagenes al modelo", async () => {
   const t = setup()
-  let aiCalls = 0
-  for (const text of ["¿Quién eres?", "Quien eres?", "¿Qué haces?", "gracias!", "ok"]) {
-    await handleJob(msg({ text }), { ...t.env, ai: fakeAi(() => (aiCalls++, okMeta)) })
-  }
+  const { ai, requests } = fakeAi()
+  await send(t, { ...t.env, ai }, say(IDEAS), say("/listo"))
   t.restore()
-  assert.equal(aiCalls, 0)
-  assert.ok(t.sentMessages.every((m) => m.text === SMALL_TALK_REPLY))
-  assert.equal(t.sentMessages.length, 5)
+  assert.equal(t.downloads(), 0)
+  assert.equal(requests[0].images?.length ?? 0, 0)
 })
 
-test("texto corto con fotos en espera: no consume las fotos", async () => {
+test("tu texto real, con pedidos al bot, se trata como ideas (redactor) y no como texto final", async () => {
   const t = setup()
-  let aiCalls = 0
-  const env = { ...t.env, ai: fakeAi(() => (aiCalls++, okMeta)) }
-  await handleJob(msg({ photo: photo("p1") }), env)
-  await handleJob(msg({ text: "hola" }), env)
-  assert.equal(t.sentMessages[1].text, SMALL_TALK_REPLY)
-  assert.ok(t.store.has("pending:42"), "la foto sigue en espera")
-  assert.equal(aiCalls, 0)
+  const { ai } = fakeAi()
+  const parrafo = "Una tarea que consistia basicamente en comparar dos archivos de excel para dar el resultado. ".repeat(3)
+  const texto = `Escribe un post acerca pasar de excel a un proceso automatizado.\n\n${parrafo}\n\n${parrafo}\n\nCerraría con un llamado ligado al problema del artículo.`
+  await send(t, { ...t.env, ai }, say(texto), { photo: photo("p1"), caption: "Usa la primera imagen como portada" }, say("/listo"))
   t.restore()
-})
-
-test("foto con pie corto ('hola'): se trata como foto sola y espera su texto", async () => {
-  const t = setup()
-  let aiCalls = 0
-  await handleJob(msg({ photo: photo("p1"), caption: "hola" }), { ...t.env, ai: fakeAi(() => (aiCalls++, okMeta)) })
-  t.restore()
-  assert.match(t.sentMessages[0].text, /Guardé 1 foto/)
-  assert.equal(aiCalls, 0)
-})
-
-test("una idea corta pero real (3+ palabras) si genera borrador", async () => {
-  const t = setup()
-  let aiCalls = 0
-  await handleJob(msg({ text: "post sobre google maps" }), { ...t.env, ai: fakeAi(() => (aiCalls++, okMeta)) })
-  t.restore()
-  assert.equal(aiCalls, 1)
-})
-
-test("texto corto con /redactar si se procesa como material", async () => {
-  const t = setup()
-  let aiCalls = 0
-  await handleJob(msg({ text: "/redactar hola" }), { ...t.env, ai: fakeAi(() => (aiCalls++, okMeta)) })
-  t.restore()
-  assert.equal(aiCalls, 1)
+  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /redactar el artículo/)
 })

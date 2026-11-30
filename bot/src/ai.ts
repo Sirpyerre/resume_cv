@@ -7,10 +7,15 @@ import type { ZodType } from "zod"
 
 export class AiError extends Error {}
 
+/** Foto ya descargada (JPEG de Telegram) en base64, para que el modelo la vea. */
+export type GenerateImage = { data: string; mediaType: "image/jpeg" }
+
 export type GenerateRequest<T> = {
   model: string
   system: string
   user: string
+  /** Fotos numeradas en orden (Foto 1, Foto 2...). Van antes del texto. */
+  images?: GenerateImage[]
   schema: ZodType<T>
   maxTokens: number
 }
@@ -47,6 +52,18 @@ function describeError(e: unknown): string {
   return "No se pudo contactar a la API de IA"
 }
 
+/** Con fotos: "Foto N:" + imagen por cada una y despues el texto. Sin fotos: solo texto. */
+export function userContent(req: Pick<GenerateRequest<unknown>, "user" | "images">) {
+  if (!req.images?.length) return req.user
+  return [
+    ...req.images.flatMap((img, i) => [
+      { type: "text", text: `Foto ${i + 1}:` },
+      { type: "image", source: { type: "base64", media_type: img.mediaType, data: img.data } },
+    ]),
+    { type: "text", text: req.user },
+  ]
+}
+
 export function createAnthropicClient(apiKey: string, sdk?: AnthropicLike): AiClient {
   const client: AnthropicLike = sdk ?? new Anthropic({ apiKey })
   return {
@@ -59,7 +76,7 @@ export function createAnthropicClient(apiKey: string, sdk?: AnthropicLike): AiCl
           model: req.model,
           max_tokens: req.maxTokens,
           system: req.system,
-          messages: [{ role: "user", content: req.user }],
+          messages: [{ role: "user", content: userContent(req) }],
           output_config: { format: zodOutputFormat(req.schema as any) },
         })
       } catch (e) {

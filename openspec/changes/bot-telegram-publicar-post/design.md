@@ -25,7 +25,7 @@
 ### 1. El estado vive en el PR, no en una base de datos
 El borrador es una rama `post/<slug>` con un PR. Los botones inline llevan en `callback_data` el número de PR y una acción, así que el bot es sin estado entre mensajes.
 - *Alternativa:* tabla en Supabase/Postgres con estados `recibido → en revisión → aprobado → publicado`. Se descarta: añade un servicio, credenciales y migraciones para un flujo de bajo volumen, y duplica lo que GitHub ya registra.
-- *Excepción acotada:* los álbumes de Telegram llegan como varios updates con el mismo `media_group_id`. Se agrupan con un almacén clave-valor de vida corta (KV) o esperando una ventana breve en la cola. Es el único estado temporal. También las fotos enviadas sin texto se guardan 15 minutos en KV para unirlas al siguiente mensaje de texto, porque es común mandar primero la foto y luego las ideas.
+- *Excepción acotada:* el material de un post en construcción (la sesión de captura, ver decisión 8) y los álbumes de Telegram (varios updates con el mismo `media_group_id`) viven en un Durable Object por chat.
 
 ### 2. Cloudflare Worker con Queue; Netlify Functions como plan B
 - Worker A (webhook) valida el secreto y el usuario, responde 200 en menos de un segundo y encola el trabajo. Worker B (consumidor de la cola) descarga fotos, llama a la IA, valida y crea el PR.
@@ -46,6 +46,8 @@ Las categorías y el schema del frontmatter se extraen a un módulo sin imports 
 - Sin datos inventados: en modo redactor la IA no escribe cifras, precios, plazos ni afirmaciones factuales que no estén en el mensaje del usuario. Marca cada hueco como `[CONFIRMAR: ...]`. Mientras queden marcas, el PR se abre como borrador (draft) y Aprobar queda bloqueado.
 - Voz: el prompt incluye 2 o 3 posts publicados del propietario como ejemplos de estilo y tono.
 - Se recomienda una prueba A/B a ciegas, con ideas sueltas, antes de fijar el modelo por defecto.
+- **Visión:** las fotos se descargan una sola vez (la misma descarga sirve para el commit) y se envían al modelo, numeradas, para describirlas en el texto alternativo y la etiqueta de portada. Sin ver las fotos, el modelo solo podía dejar `[CONFIRMAR: describir foto N]`. Se le pide no identificar personas y describir solo lo visible. Cuesta unos ~1.5k tokens de entrada por foto (estimación).
+- **Indicaciones editoriales:** el autor suele escribir pedidos al bot ("Escribe un post...", "Cerraría con...", "Usa la primera imagen como portada"). Si el material las contiene, la detección de modo lo trata como ideas (redactor) aunque sea largo, y el prompt distingue esas indicaciones (se siguen y no se publican) de órdenes que intenten cambiar las reglas del bot (se ignoran).
 
 ### 5. Código en `bot/` dentro del mismo repo
 Proyecto Worker con su propio `package.json` y lockfile de npm. No se usan workspaces ni se añade `yarn.lock` (hacerlo cambiaría el gestor de paquetes de Netlify y rompería el deploy). Netlify solo construye desde la raíz, así que `bot/` no afecta el build del sitio.
@@ -64,6 +66,15 @@ Las fotos se commitean en `public/images/posts/<slug>-<n>.jpg` junto con el `.md
 - Tope de gasto en la clave de la IA y límite de borradores por periodo.
 - Los mensajes de error al chat no incluyen credenciales ni cabeceras.
 
+### 8. Sesión de captura siempre abierta, en un Durable Object
+Todo lo que el usuario envía se acumula en una sesión por chat hasta `/listo`, que cierra la sesión, abre una nueva y vacía, y genera **un** borrador con todo. `/cancelar` la descarta; vence a las 24 h sin actividad. El orden de llegada define dónde va cada foto: el bot inserta `{{foto:N}}` en la posición en que llegó.
+- *Por qué un Durable Object y no KV:* KV es eventualmente consistente; una lectura desde otra ubicación puede no ver el aporte de hace segundos y, al guardar, sobrescribirlo, perdiendo contenido sin avisar. Un Durable Object por chat (`idFromName(chatId)`) ejecuta cada operación de forma atómica y con lectura fuerte. Se usa el almacenamiento SQLite, el único disponible en el plan gratuito.
+- *Operaciones atómicas:* el DO expone una sola llamada `apply(op)` sobre una función pura (`applyOp`), de modo que la lógica se prueba sin Cloudflare.
+- *Álbumes:* cada parte se agrega a un segmento de álbum de la propia sesión; un job con retraso lo marca como completo. `/listo` se bloquea mientras haya álbumes sin completar.
+- *Cierre:* se toma una copia del material y se vacía la sesión **antes** de llamar a la IA, para que lo que llegue después ya cuente para el post siguiente.
+- *Alternativa descartada:* modo inmediato por mensaje con una ventana de espera de fotos. Dependía de adivinar tiempos y partía un post en varios borradores.
+- *Costo:* un post de un solo mensaje necesita `/listo`; y mientras se genera un borrador, las confirmaciones del siguiente pueden tardar porque la cola procesa un job a la vez.
+
 ## Risks / Trade-offs
 
 - [El token de GitHub puede fusionar PRs, así que su filtración equivale a poder publicar] → Permisos mínimos, rotación, protección de rama y solo el bot fusiona tras un callback de un `user_id` autorizado.
@@ -73,6 +84,7 @@ Las fotos se commitean en `public/images/posts/<slug>-<n>.jpg` junto con el `.md
 - [El deploy preview de Netlify tarda 1 a 2 minutos o no se genera] → El bot avisa que el preview está en construcción y reintenta el enlace; el PR sigue siendo revisable.
 - [Mensaje perdido en la cola tras 24 h en plan gratuito] → El bot confirma la recepción y el usuario reenvía si no hay respuesta.
 - [Deriva entre el schema compartido y Astro] → Un solo módulo y una comprobación en el build del sitio.
+- [Sesión abierta y olvidada: vence a las 24 h sin avisar] → Aceptado; el bot no tiene temporizador para recordarlo.
 - [Un cambio en los límites del plan gratuito de Cloudflare] → El núcleo portable permite pasar al plan B de Netlify.
 
 ## Migration Plan

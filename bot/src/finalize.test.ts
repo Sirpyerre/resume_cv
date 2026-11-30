@@ -97,3 +97,36 @@ test("estructura (1-9), marcadores de foto, URLs y [CONFIRMAR] no cuentan", () =
 test("un año inventado tambien se detecta", () => {
   assert.deepEqual(findForeignFigures("ideas generales", "Desde 2015 trabajamos así."), ["2015"])
 })
+
+// ---------- saltos de linea doblemente escapados ----------
+import { fixLiteralNewlines, stripLiteralNewlines } from "./finalize.ts"
+
+// Fragmento real del PR #46: la IA devolvio la secuencia \n como texto.
+const REAL_BROKEN =
+  "Cada semana alguien abre varios archivos de Excel.\\n\\nUna solución es pasar esos reportes a un sistema web.\\n\\n\\n\\n## Qué significa automatizar\\n\\nEn términos prácticos, el cambio busca:\\n\\n- Evitar el copiar y pegar.\\n- Tener una sola versión.\\n\\n### 1. Entender el reporte\\n\\nPrimero se revisa cómo se arma hoy."
+
+test("saltos de linea literales (\\n como texto) se convierten en saltos reales", () => {
+  const out = fixLiteralNewlines(REAL_BROKEN)
+  assert.ok(!out.includes("\\n"), "no debe quedar ninguna secuencia literal")
+  assert.match(out, /^Cada semana alguien abre varios archivos de Excel\.\n\nUna solución/)
+  assert.match(out, /\n\n## Qué significa automatizar\n\n/)
+  assert.match(out, /\n- Evitar el copiar y pegar\.\n- Tener una sola versión\./)
+})
+
+test("un texto con saltos reales no se toca", () => {
+  const ok = "Parrafo uno.\n\nParrafo dos.\n\n## Titulo\n\n- a\n- b"
+  assert.equal(fixLiteralNewlines(ok), ok)
+})
+
+test("un \\n legitimo aislado (por ejemplo en codigo) no se toca", () => {
+  const code = "Usa `console.log(\"hola\\n\")` para imprimir.\n\nSegundo parrafo.\n\nTercero."
+  assert.equal(fixLiteralNewlines(code), code)
+})
+
+test("campos de una linea: el \\n literal se vuelve un espacio", () => {
+  assert.equal(stripLiteralNewlines("Titulo\\nSegunda linea"), "Titulo Segunda linea")
+})
+
+test("las marcas [CONFIRMAR] repetidas se cuentan una sola vez", () => {
+  assert.deepEqual(findPendingMarks("[CONFIRMAR: a] y otra vez [CONFIRMAR: a] y [CONFIRMAR: b]"), ["[CONFIRMAR: a]", "[CONFIRMAR: b]"])
+})

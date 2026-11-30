@@ -2,27 +2,34 @@ import { AiError, createAiClient, resolveModels, type AiClient } from "./ai.ts"
 import type { TelegramUpdate } from "./auth.ts"
 import { buildDraft, todayMx, type Draft } from "./draft.ts"
 import { DraftError } from "./finalize.ts"
-import { parseIntake, REJECT_MESSAGES, type Photo } from "./intake.ts"
 import { GithubClient, GithubError } from "./github.ts"
-import { isSmallTalk, MODE_ANNOUNCEMENT, parseCommand, resolveMode, SMALL_TALK_REPLY, START_MESSAGE } from "./modes.ts"
+import { parseIntake, REJECT_MESSAGES, type Photo } from "./intake.ts"
+import { ALBUM_WAIT_SECONDS, MAX_PHOTOS_PER_POST } from "./limits.ts"
 import {
-  listExistingSlugs,
-  MAX_PHOTOS_PER_POST,
-  publishDraft,
-  type PublishDeps,
-  type PublishResult,
-} from "./publish.ts"
-import type { KvLike } from "./ratelimit.ts"
-import { downloadPhoto, sendMessage, TelegramError } from "./telegram.ts"
+  detectMode,
+  MODE_ANNOUNCEMENT,
+  parseCommand,
+  SMALL_TALK_REPLY,
+  START_MESSAGE,
+  type Mode,
+} from "./modes.ts"
+import { listExistingSlugs, publishDraft, type PublishDeps, type PublishResult } from "./publish.ts"
+import { wordsOf, type Counts, type Op, type OpResult } from "./session.ts"
+import { downloadPhoto, sendMessage, TelegramError, toBase64 } from "./telegram.ts"
 import { extractYoutubeIds } from "./youtube.ts"
+
+export { ALBUM_WAIT_SECONDS }
 
 export type Job =
   | { kind: "update"; update: TelegramUpdate }
   | { kind: "flush-group"; chatId: number; groupId: string }
 
+/** Una sesion de captura por chat (Durable Object en produccion). */
+export type SessionApi = { apply(op: Op): Promise<OpResult> }
+
 export type ConsumerEnv = {
   TELEGRAM_BOT_TOKEN: string
-  /** Sin clave de IA el bot solo confirma la recepcion. */
+  /** Sin clave de IA el bot no puede generar borradores. */
   ANTHROPIC_API_KEY?: string
   AI_PROVIDER?: string
   AI_MODEL_WRITE?: string
@@ -33,128 +40,178 @@ export type ConsumerEnv = {
   GITHUB_BASE_BRANCH?: string
   /** Subdominio de Netlify para armar la URL de la vista previa. */
   NETLIFY_SITE?: string
+  /** Durable Object de sesiones (produccion). */
+  SESSION?: { idFromName(name: string): unknown; get(id: any): SessionApi }
+  POST_QUEUE: { send(message: unknown, options?: { delaySeconds?: number }): Promise<unknown> }
   /** Inyectables en pruebas. */
   ai?: AiClient
   publishDeps?: PublishDeps
-  STATE: KvLike
-  POST_QUEUE: { send(message: unknown, options?: { delaySeconds?: number }): Promise<unknown> }
+  download?: (fileId: string) => Promise<Uint8Array>
+  sessions?: (chatId: number) => SessionApi
 }
 
-/** Material ya consolidado para generar un borrador. */
-export type DraftInput = { chatId: number; text: string; photos: Photo[]; youtubeIds: string[] }
+/** Material ya consolidado (lo que devuelve /listo) para generar un borrador. */
+export type DraftInput = {
+  chatId: number
+  text: string
+  photos: Photo[]
+  youtubeIds: string[]
+  /** Modo fijado con /redactar o /editar durante la sesion. */
+  modeOverride?: Mode
+  droppedPhotos?: number
+}
 
-type GroupBuffer = { chatId: number; text: string; photos: Photo[] }
-
-// Telegram entrega un album como varios mensajes con el mismo media_group_id.
-// Se acumulan en KV y un job con retraso los junta en un unico borrador.
-export const ALBUM_WAIT_SECONDS = 4
-const ALBUM_TTL_SECONDS = 300
-const groupKey = (chatId: number, groupId: string) => `mg:${chatId}:${groupId}`
+function sessionFor(env: ConsumerEnv, chatId: number): SessionApi {
+  if (env.sessions) return env.sessions(chatId)
+  if (!env.SESSION) throw new Error("Falta el binding SESSION (Durable Object)")
+  return env.SESSION.get(env.SESSION.idFromName(String(chatId)))
+}
 
 export async function handleJob(job: Job, env: ConsumerEnv): Promise<void> {
-  if (job.kind === "flush-group") return flushGroup(job.chatId, job.groupId, env)
+  if (job.kind === "flush-group") return flushAlbum(job.chatId, job.groupId, env)
   return handleUpdate(job.update, env)
 }
 
+const say = (env: ConsumerEnv, chatId: number, text: string, extra?: Record<string, unknown>) =>
+  sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, text, extra)
+
+const progress = (c: Counts) => `Llevas ${c.texts} texto(s) y ${c.photos} foto(s).`
+const HOW_TO_FINISH = "Escribe /listo cuando termines (o /cancelar para descartar)."
+const photoLimitNote = `Solo caben ${MAX_PHOTOS_PER_POST} fotos por post; las demás no se usarán.`
+
 async function handleUpdate(update: TelegramUpdate, env: ConsumerEnv): Promise<void> {
   const intake = parseIntake(update)
-  if (!intake) return // botones y otros updates: se atienden en tareas posteriores
+  if (!intake) return // botones y otros updates: se atienden en la etapa de aprobacion
 
   if (!intake.ok) {
-    await sendMessage(env.TELEGRAM_BOT_TOKEN, intake.chatId, REJECT_MESSAGES[intake.reason])
+    await say(env, intake.chatId, REJECT_MESSAGES[intake.reason])
     return
   }
 
-  if (!intake.mediaGroupId && parseCommand(intake.text).command === "start" && intake.photos.length === 0) {
-    await sendMessage(env.TELEGRAM_BOT_TOKEN, intake.chatId, START_MESSAGE)
-    return
+  const { chatId } = intake
+  const cmd = parseCommand(intake.text)
+  const hasPhotos = intake.photos.length > 0
+
+  // Comandos sin material.
+  if (!hasPhotos && !intake.mediaGroupId) {
+    if (cmd.command === "start" && !cmd.rest) return void (await say(env, chatId, START_MESSAGE))
+    if (cmd.command === "listo") return closeSession(chatId, env)
+    if (cmd.command === "cancelar") return cancelSession(chatId, env)
   }
+
+  // "/start texto" agrega ese texto; cualquier otro comando lo interpreta la sesion.
+  const text = cmd.command === "start" ? cmd.rest : intake.text
+  const session = sessionFor(env, chatId)
 
   if (intake.mediaGroupId) {
-    const key = groupKey(intake.chatId, intake.mediaGroupId)
-    const raw = await env.STATE.get(key)
-    const buffer: GroupBuffer = raw ? JSON.parse(raw) : { chatId: intake.chatId, text: "", photos: [] }
-    buffer.photos.push(...intake.photos)
-    if (!buffer.text && intake.text) buffer.text = intake.text
-    await env.STATE.put(key, JSON.stringify(buffer), { expirationTtl: ALBUM_TTL_SECONDS })
-    if (!raw) {
+    // Un album llega como varios mensajes: se acumulan y un job con retraso lo completa.
+    const r = await session.apply({
+      type: "album-part",
+      id: intake.mediaGroupId,
+      photo: intake.photos[0],
+      caption: text,
+      mid: intake.messageId,
+    })
+    if (r.kind === "album-part" && r.firstPart) {
       await env.POST_QUEUE.send(
-        { kind: "flush-group", chatId: intake.chatId, groupId: intake.mediaGroupId } satisfies Job,
+        { kind: "flush-group", chatId, groupId: intake.mediaGroupId } satisfies Job,
         { delaySeconds: ALBUM_WAIT_SECONDS },
       )
     }
     return
   }
 
-  await routeMaterial(
-    { chatId: intake.chatId, text: intake.text, photos: intake.photos, youtubeIds: extractYoutubeIds(intake.text) },
-    env,
-  )
+  const result = hasPhotos
+    ? await session.apply({ type: "photo", photo: intake.photos[0], caption: text, mid: intake.messageId })
+    : await session.apply({ type: "text", text, mid: intake.messageId })
+  await acknowledge(env, chatId, result)
 }
 
-async function flushGroup(chatId: number, groupId: string, env: ConsumerEnv): Promise<void> {
-  const key = groupKey(chatId, groupId)
-  const raw = await env.STATE.get(key)
-  if (!raw) return // ya procesado
-  await env.STATE.delete(key)
-  const buffer = JSON.parse(raw) as GroupBuffer
-  await routeMaterial(
-    { chatId, text: buffer.text, photos: buffer.photos, youtubeIds: extractYoutubeIds(buffer.text) },
-    env,
-  )
-}
-
-// Fotos enviadas sin texto: se guardan un rato y se unen al siguiente texto.
-export const PENDING_PHOTOS_TTL_SECONDS = 15 * 60
-const pendingKey = (chatId: number) => `pending:${chatId}`
-
-async function readPending(chatId: number, env: ConsumerEnv): Promise<Photo[]> {
-  const raw = await env.STATE.get(pendingKey(chatId))
-  return raw ? (JSON.parse(raw) as Photo[]) : []
-}
-
-/**
- * Decide si el material ya es un borrador o si son fotos esperando su texto.
- *  - Con texto (despues de quitar un comando): une las fotos en espera y crea el borrador.
- *  - Solo fotos: las guarda, no llama a la IA y pide el texto.
- *  - Sin texto ni fotos (p. ej. "/redactar" solo): createDraft pide el material y
- *    las fotos en espera se conservan.
- */
-async function routeMaterial(input: DraftInput, env: ConsumerEnv): Promise<void> {
-  // Saludos y preguntas al bot: no son material. Sin fotos se responde la guia;
-  // con fotos se tratan como "solo fotos" (esperan su texto). Un comando manda.
-  if (parseCommand(input.text).command === null && isSmallTalk(input.text)) {
-    if (input.photos.length === 0) {
-      await sendMessage(env.TELEGRAM_BOT_TOKEN, input.chatId, SMALL_TALK_REPLY)
+async function acknowledge(env: ConsumerEnv, chatId: number, r: OpResult): Promise<void> {
+  switch (r.kind) {
+    case "added":
+      return void (await say(env, chatId, `Agregado. ${progress(r.counts)} ${r.overPhotoLimit ? photoLimitNote + " " : ""}${HOW_TO_FINISH}`))
+    case "mode":
+      return void (await say(env, chatId, `Modo para este post: ${r.mode === "writer" ? "redactor" : "editor"}. ${progress(r.counts)} ${HOW_TO_FINISH}`))
+    case "album-done":
+      if (!r.found) return
+      return void (await say(env, chatId, `Agregado: álbum de ${r.albumPhotos} foto(s). ${progress(r.counts)} ${r.overPhotoLimit ? photoLimitNote + " " : ""}${HOW_TO_FINISH}`))
+    case "ignored":
+      return void (await say(
+        env,
+        chatId,
+        r.reason === "too_long"
+          ? "La sesión ya tiene mucho material. Escribe /listo para generar el borrador (o /cancelar)."
+          : r.reason === "empty"
+            ? REJECT_MESSAGES.empty
+            : SMALL_TALK_REPLY,
+      ))
+    default:
       return
-    }
-    input = { ...input, text: "" }
   }
-  const hasText = parseCommand(input.text).rest.length > 0
+}
 
-  if (!hasText && input.photos.length > 0) {
-    const held = [...(await readPending(input.chatId, env)), ...input.photos].slice(-MAX_PHOTOS_PER_POST)
-    await env.STATE.put(pendingKey(input.chatId), JSON.stringify(held), {
-      expirationTtl: PENDING_PHOTOS_TTL_SECONDS,
-    })
-    await sendMessage(
-      env.TELEGRAM_BOT_TOKEN,
-      input.chatId,
-      `Guardé ${held.length} foto(s). Envíame el texto o tus ideas y las incluyo en el borrador (las conservo ${PENDING_PHOTOS_TTL_SECONDS / 60} minutos).`,
-    )
+async function flushAlbum(chatId: number, groupId: string, env: ConsumerEnv): Promise<void> {
+  const r = await sessionFor(env, chatId).apply({ type: "album-done", id: groupId })
+  await acknowledge(env, chatId, r)
+}
+
+async function cancelSession(chatId: number, env: ConsumerEnv): Promise<void> {
+  const r = await sessionFor(env, chatId).apply({ type: "cancel" })
+  if (r.kind !== "cancelled") return
+  const n = r.counts.texts + r.counts.photos
+  await say(
+    env,
+    chatId,
+    n === 0
+      ? "No había nada acumulado. Ya puedes empezar un post nuevo."
+      : `Descarté ${r.counts.texts} texto(s) y ${r.counts.photos} foto(s). Ya puedes empezar un post nuevo.`,
+  )
+}
+
+/** /listo: cierra la sesion (queda una nueva y vacia) y genera el borrador. */
+async function closeSession(chatId: number, env: ConsumerEnv): Promise<void> {
+  if (!env.ANTHROPIC_API_KEY && !env.ai) {
+    await say(env, chatId, "Todavía no tengo la IA configurada, así que no puedo generar borradores. Lo acumulado se conserva.")
     return
   }
+  const session = sessionFor(env, chatId)
+  const r = await session.apply({ type: "close" })
 
-  if (hasText) {
-    const pending = await readPending(input.chatId, env)
-    if (pending.length > 0) {
-      await env.STATE.delete(pendingKey(input.chatId))
-      await createDraft({ ...input, photos: [...pending, ...input.photos] }, env)
-      return
-    }
+  if (r.kind === "blocked") {
+    const msg =
+      r.reason === "empty"
+        ? "No hay nada acumulado todavía. Envíame tus ideas o un texto (y fotos) y luego escribe /listo."
+        : r.reason === "album_pending"
+          ? "Aún están llegando las fotos de un álbum. Espera unos segundos y escribe /listo otra vez."
+          : `Necesito un poco más de texto para armar el borrador (tienes ${r.counts.words} palabra(s) y ${r.counts.photos} foto(s)). Envíame tus ideas y escribe /listo otra vez.`
+    await say(env, chatId, msg)
+    return
   }
+  if (r.kind !== "closed") return
 
-  await createDraft(input, env)
+  const ok = await createDraft(
+    {
+      chatId,
+      text: r.text,
+      photos: r.photos,
+      youtubeIds: extractYoutubeIds(r.text),
+      modeOverride: r.mode,
+      droppedPhotos: r.droppedPhotos,
+    },
+    env,
+  )
+  if (ok) return
+
+  // Algo fallo: devolver el material a la sesion para poder reintentar con /listo.
+  const back = await session.apply({ type: "restore", ...r.snapshot })
+  await say(
+    env,
+    chatId,
+    back.kind === "restored"
+      ? "Tu material sigue guardado: escribe /listo para reintentar (o /cancelar para descartarlo)."
+      : "No pude restaurar tu material porque ya empezaste otro post. Reenvíalo cuando quieras.",
+  )
 }
 
 function summaryDetails(d: Draft): string[] {
@@ -178,9 +235,11 @@ function summaryDetails(d: Draft): string[] {
   return lines
 }
 
+const NEXT_POST = "Ya puedes empezar el siguiente post: lo que envíes ahora se acumula en uno nuevo."
+
 /** Resumen cuando no hay GitHub configurado (sin PR). */
 export function formatDraftSummary(d: Draft): string {
-  return ["Borrador generado (todavía sin PR):", ...summaryDetails(d)].join("\n").slice(0, 3900)
+  return ["Borrador generado (todavía sin PR):", ...summaryDetails(d), "", NEXT_POST].join("\n").slice(0, 3900)
 }
 
 /** Mensaje con los enlaces del PR y la vista previa. */
@@ -195,6 +254,7 @@ export function formatPrMessage(d: Draft, r: PublishResult): string {
   if (r.unusedPhotos.length > 0) {
     lines.push("", `Fotos que no usé (sin portada ni lugar en el texto): ${r.unusedPhotos.join(", ")}`)
   }
+  lines.push("", NEXT_POST)
   return lines.join("\n").slice(0, 3900)
 }
 
@@ -225,70 +285,68 @@ function makePublishDeps(env: ConsumerEnv): PublishDeps | null {
   }
 }
 
-/**
- * Punto de union: confirma lo recibido, anuncia el modo y, si hay clave de IA,
- * genera el borrador; con token de GitHub lo publica como PR con vista previa.
- */
-export async function createDraft(input: DraftInput, env: ConsumerEnv): Promise<void> {
-  const decision = resolveMode(input.text)
+const stripMarkers = (s: string) => s.replace(/\{\{foto:\d+\}\}/g, " ")
 
-  if (!decision.text && input.photos.length === 0) {
-    await sendMessage(env.TELEGRAM_BOT_TOKEN, input.chatId, REJECT_MESSAGES.empty)
-    return
+/**
+ * Genera el borrador del material de una sesion cerrada; con token de GitHub
+ * lo publica como PR con vista previa. Devuelve true si entrego un resultado.
+ */
+export async function createDraft(input: DraftInput, env: ConsumerEnv): Promise<boolean> {
+  if (!input.text.trim() && input.photos.length === 0) {
+    await say(env, input.chatId, REJECT_MESSAGES.empty)
+    return false
   }
 
-  // Limite de fotos por post: cada una cuesta ~3 llamadas externas.
+  const mode: Mode = input.modeOverride ?? detectMode(stripMarkers(input.text))
   const photos = input.photos.slice(0, MAX_PHOTOS_PER_POST)
-  const dropped = input.photos.length - photos.length
+  const dropped = (input.droppedPhotos ?? 0) + (input.photos.length - photos.length)
 
-  const words = decision.text.split(/\s+/).filter(Boolean).length
-  const youtubeIds = extractYoutubeIds(decision.text)
+  const words = wordsOf(input.text)
+  const youtubeIds = extractYoutubeIds(input.text)
   const parts = [
     words > 0 ? `${words} palabras` : "sin texto",
     `${photos.length} foto(s)`,
     `${youtubeIds.length} video(s) de YouTube`,
   ]
   const limitNote = dropped > 0 ? ` Solo uso las primeras ${MAX_PHOTOS_PER_POST} fotos; descarté ${dropped}.` : ""
-  await sendMessage(
-    env.TELEGRAM_BOT_TOKEN,
-    input.chatId,
-    `Recibido (${parts.join(", ")}). ${MODE_ANNOUNCEMENT[decision.mode]}${limitNote}`,
-  )
+  await say(env, input.chatId, `Recibido (${parts.join(", ")}). ${MODE_ANNOUNCEMENT[mode]}${limitNote}`)
 
-  if (!env.ANTHROPIC_API_KEY && !env.ai) return // IA aun no configurada
+  if (!env.ANTHROPIC_API_KEY && !env.ai) return false
 
   let stage: "borrador" | "PR" = "borrador"
   try {
     const ai = env.ai ?? createAiClient({ ...env, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY! })
     const deps = makePublishDeps(env)
     const existingSlugs = deps ? await listExistingSlugs(deps.gh) : new Set<string>()
+
+    // Una sola descarga por foto: sirve para que el modelo las vea y para el commit.
+    const download =
+      env.publishDeps?.download ?? env.download ?? ((id: string) => downloadPhoto(env.TELEGRAM_BOT_TOKEN, id))
+    const bytes = await Promise.all(photos.map((p) => download(p.file_id)))
+    const images = bytes.map((b) => ({ data: toBase64(b), mediaType: "image/jpeg" as const }))
+
     const draft = await buildDraft(
-      {
-        mode: decision.mode,
-        text: decision.text,
-        photoCount: photos.length,
-        youtubeIds,
-        existingSlugs,
-        today: todayMx(),
-      },
+      { mode, text: input.text, photoCount: photos.length, images, youtubeIds, existingSlugs, today: todayMx() },
       ai,
       resolveModels(env),
     )
     if (!deps) {
-      await sendMessage(env.TELEGRAM_BOT_TOKEN, input.chatId, formatDraftSummary(draft))
-      return
+      await say(env, input.chatId, formatDraftSummary(draft))
+      return true
     }
     stage = "PR"
-    const result = await publishDraft(draft, photos, deps)
-    await sendMessage(env.TELEGRAM_BOT_TOKEN, input.chatId, formatPrMessage(draft, result), {
+    const result = await publishDraft(draft, photos, deps, bytes)
+    await say(env, input.chatId, formatPrMessage(draft, result), {
       reply_markup: prKeyboard(result.prNumber),
       link_preview_options: { is_disabled: true },
     })
+    return true
   } catch (e) {
     // Sin rethrow: reintentar la cola duplicaria mensajes y gasto de IA.
     const known = e instanceof AiError || e instanceof DraftError || e instanceof GithubError || e instanceof TelegramError
     const msg = known ? e.message : "Ocurrió un error inesperado."
     const prefix = stage === "PR" ? "No pude crear el PR" : "No pude generar el borrador"
-    await sendMessage(env.TELEGRAM_BOT_TOKEN, input.chatId, `${prefix}: ${msg}`).catch(() => {})
+    await say(env, input.chatId, `${prefix}: ${msg}`).catch(() => {})
+    return false
   }
 }

@@ -1,12 +1,14 @@
 // De material crudo a un borrador validado (frontmatter + cuerpo).
 
 import { blogSchema } from "../../src/lib/blog-schema.ts"
-import type { AiClient } from "./ai.ts"
+import type { AiClient, GenerateImage } from "./ai.ts"
 import {
   DraftError,
   findForeignFigures,
   findPendingMarks,
   fixDescription,
+  fixLiteralNewlines,
+  stripLiteralNewlines,
   normalizeCategories,
   slugify,
   uniqueSlug,
@@ -28,6 +30,8 @@ export type DraftRequest = {
   mode: Mode
   text: string
   photoCount: number
+  /** Las fotos mismas, para que el modelo describa lo que ve. */
+  images?: GenerateImage[]
   youtubeIds: string[]
   existingSlugs: ReadonlySet<string>
   /** Fecha de publicacion (YYYY-MM-DD). La pone el codigo, nunca la IA. */
@@ -80,16 +84,18 @@ export async function buildDraft(req: DraftRequest, ai: AiClient, models: DraftM
       model: models.write,
       system: writerSystemPrompt(),
       user: writerUserPrompt(promptInput),
+      images: req.images,
       schema: WriterOutput,
       maxTokens: 12000,
     })
     meta = out
-    rawBody = out.body
+    rawBody = fixLiteralNewlines(out.body)
   } else {
     const out = await ai.generate({
       model: models.meta,
       system: editorSystemPrompt(),
       user: editorUserPrompt(promptInput),
+      images: req.images,
       schema: EditorOutput,
       maxTokens: 3000,
     })
@@ -99,6 +105,7 @@ export async function buildDraft(req: DraftRequest, ai: AiClient, models: DraftM
     rawBody = req.text
   }
 
+  meta = { ...meta, title: stripLiteralNewlines(meta.title), description: stripLiteralNewlines(meta.description) }
   const description = await fixDescription(meta.description, async (tooLong) => {
     const r = await ai.generate({
       model: models.meta,
@@ -141,7 +148,9 @@ export async function buildDraft(req: DraftRequest, ai: AiClient, models: DraftM
 
   const body = embedYoutube(rawBody).trim() + "\n"
   const photoAlts = alignAlts(meta.photoAlts, req.photoCount)
-  const pendingMarks = findPendingMarks([frontmatter.title, description, body, ...photoAlts].join("\n"))
+  const pendingMarks = findPendingMarks(
+    [frontmatter.title, description, frontmatter.coverLabel ?? "", body, ...photoAlts].join("\n"),
+  )
   const foreignFigures =
     req.mode === "writer"
       ? findForeignFigures(req.text, [frontmatter.title, description, rawBody].join("\n"))

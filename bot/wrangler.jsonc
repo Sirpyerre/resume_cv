@@ -13,7 +13,7 @@
 		"NETLIFY_SITE": "romantic-benz-c8c60c",
 		"AI_MODEL_WRITE": "",
 		"AI_MODEL_META": "",
-		"RATE_LIMIT_PER_HOUR": "30"
+		"RATE_LIMIT_PER_HOUR": "60"
 	},
 	// Crear con `npx wrangler kv namespace create STATE` y pegar el id aqui.
 	"kv_namespaces": [
@@ -22,6 +22,11 @@
 			"id": "66c3f75066d540b4bc4eff5b9ade79bc"
 		}
 	],
+	// Sesion de captura por chat: un Durable Object (SQLite, unico tipo del plan gratuito).
+	"durable_objects": {
+		"bindings": [{ "name": "SESSION", "class_name": "ChatSession" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChatSession"] }],
 	"queues": {
 		"producers": [
 			{

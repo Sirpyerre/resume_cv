@@ -9,6 +9,23 @@ El proyecto es independiente del sitio: tiene su propio `package.json` y
 lockfile de **npm**. No agregues `yarn.lock` (Netlify cambiaria a Yarn y el
 deploy del sitio fallaria).
 
+## Como se usa desde Telegram
+
+Hay una **sesion de captura siempre abierta** por chat:
+
+| Mensaje | Efecto |
+|---|---|
+| Texto, foto, album, enlace de YouTube | Se acumula en el post en curso, en el orden en que llega (la posicion de cada foto es donde la mandaste). |
+| `/listo` | Cierra la sesion, genera **un** borrador y abre el PR. Queda una sesion nueva y vacia: puedes empezar el siguiente post de inmediato. |
+| `/cancelar` | Descarta lo acumulado. |
+| `/redactar` / `/editar` | Fija el modo del post (la IA escribe a partir de tus ideas / conserva tu texto y solo sugiere metadatos). |
+| `/start` | Guia de uso. `/start <texto>` agrega ese texto. |
+
+La sesion vive en un **Durable Object** (`ChatSession`, SQLite) y vence a las 24 h
+sin actividad. `wrangler deploy` crea la clase con la migracion `v1`; no hay
+nada que crear a mano. Maximo 8 fotos por post. Si falla la IA o GitHub al
+cerrar, el material vuelve a la sesion para reintentar con `/listo`.
+
 ## Comandos locales
 
 ```bash
@@ -61,6 +78,7 @@ Variables no sensibles en `wrangler.jsonc`:
 | `AI_PROVIDER` | `anthropic` | Unico proveedor soportado hoy. |
 | `AI_MODEL_WRITE` | `claude-sonnet-5-5` | Redacta el articulo (modo redactor). |
 | `AI_MODEL_META` | `claude-haiku-5-5` | Metadatos y modo editor. |
+| `RATE_LIMIT_PER_HOUR` | `60` | Mensajes por hora; una sesion usa varios mensajes por post. |
 
 La IA no tiene herramientas: solo devuelve JSON que el codigo valida contra
 el schema del blog. Tu texto en modo editor nunca pasa por la IA.
