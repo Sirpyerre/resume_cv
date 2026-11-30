@@ -51,6 +51,9 @@ export default defineConfig({
         "form-action 'self' https://formspree.io",
         "img-src 'self' data: https://res.cloudinary.com https://*.google-analytics.com https://*.googletagmanager.com",
         "font-src 'self' https://fonts.gstatic.com",
+        // Videos de YouTube incrustados en posts (el bot de Telegram los inserta
+        // con youtube-nocookie). Sin esta directiva caen en default-src 'self'.
+        "frame-src https://www.youtube-nocookie.com",
         "connect-src 'self' https://formspree.io https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://www.google.com/g/collect",
         "manifest-src 'self'",
         "upgrade-insecure-requests",
