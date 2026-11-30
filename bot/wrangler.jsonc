@@ -1,0 +1,47 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "pedro-post-bot",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-01",
+	// Los secretos (TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, GITHUB_TOKEN,
+	// ANTHROPIC_API_KEY) NO van aqui: se cargan con `wrangler secret put`.
+	// Aqui solo valores no sensibles.
+	"vars": {
+		"ALLOWED_USER_IDS": "1562868560",
+		"GITHUB_REPO": "Sirpyerre/resume_cv",
+		"GITHUB_BASE_BRANCH": "master",
+		"NETLIFY_SITE": "romantic-benz-c8c60c",
+		"SITE_URL": "https://pedrorojas.lat",
+		"AI_MODEL_WRITE": "",
+		"AI_MODEL_META": "",
+		"RATE_LIMIT_PER_HOUR": "60"
+	},
+	// Crear con `npx wrangler kv namespace create STATE` y pegar el id aqui.
+	"kv_namespaces": [
+		{
+			"binding": "STATE",
+			"id": "66c3f75066d540b4bc4eff5b9ade79bc"
+		}
+	],
+	// Sesion de captura por chat: un Durable Object (SQLite, unico tipo del plan gratuito).
+	"durable_objects": {
+		"bindings": [{ "name": "SESSION", "class_name": "ChatSession" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChatSession"] }],
+	"queues": {
+		"producers": [
+			{
+				"binding": "POST_QUEUE",
+				"queue": "post-bot-jobs"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "post-bot-jobs",
+				"max_batch_size": 1,
+				"max_concurrency": 1,
+				"max_retries": 2
+			}
+		]
+	}
+}

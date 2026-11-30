@@ -52,3 +52,9 @@ gsc-credentials.json
 
 # out capilot
 .github/copilot/*
+# Bot de Telegram (Cloudflare Worker)
+bot/.wrangler/
+.dev.vars
+.dev.vars.*
+bot/ab-*.md
+bot/ab-clave.json
