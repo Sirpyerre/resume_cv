@@ -35,9 +35,9 @@ Cada uno de esos puntos suma minutos, y juntos se convertían en una jornada cas
 
 ## El resultado: de 6 horas a 5 minutos
 
-La tarea que antes ocupaba alrededor de 6 horas ahora se completa en unos 5 minutos. [CONFIRMAR: qué herramienta o método se usó para automatizar el proceso]
+La tarea que antes ocupaba alrededor de 6 horas ahora se completa en unos 5 minutos. Para automatizar el cruce, usé PHP para eliminar los caracteres que impedían comparar las celdas y cargué los datos de ambos reportes en tablas SQL. La herramienta reconocía los códigos de producto por su formato, así que podía encontrar la columna correcta aunque cambiara de lugar. Luego usaba esos códigos para identificar qué registros correspondían al mismo producto en los dos reportes.
 
-[CONFIRMAR: para qué tipo de negocio o área se hizo, si se puede mencionar]
+El caso es de una empresa que administraba equipos móviles, en particular iPads, y que necesitaba cruzar dos reportes de Excel para actualizar su inventario en SAP. Antes, preparar el archivo que se subía a SAP tomaba alrededor de seis horas.
 
 ## Cómo saber si tienes una tarea así
 
