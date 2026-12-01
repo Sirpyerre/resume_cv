@@ -21,14 +21,14 @@ coverLabel: "Mujer con delantal en una mesa de taller de carpintería revisando 
 
 ¿Cuándo me conviene pasar mi inventario de Excel a un sistema web? Es el tipo de pregunta que un cliente te hace por WhatsApp antes de decidirse a contratarte. La contestas con paciencia, una vez, y la siguiente semana te la hace otra persona.
 
-Ahí es donde un blog se vuelve útil. Esa respuesta que hoy das en un chat puede convertirse en un artículo que compartes con otros prospectos y que, además, pueden encontrar en Google cuando buscan lo mismo.
+Ahí es donde un **blog** se vuelve útil. Esa respuesta que hoy das en un chat puede convertirse en un artículo que compartes con otros prospectos y que, además, pueden encontrar en **Google** cuando buscan lo mismo.
 
 ## Para qué sirve un blog en un negocio
 
 Un blog te ayuda en dos momentos distintos de la venta:
 
-- **Antes de que te conozcan.** Responde preguntas que tus clientes ya buscan en Google. Si tu artículo resuelve su duda, te descubren sin que hayas gastado en convencerlos.
-- **Cuando ya te están considerando.** Les permite ver cómo trabajas y aclarar dudas antes de escribirte o pedir una cotización. Llegan con mejor información y con más confianza.
+- **Antes de que te conozcan.** Responde preguntas que tus clientes ya buscan en **Google**. Si tu artículo resuelve su duda, te descubren sin que hayas gastado en convencerlos.
+- **Cuando ya te están considerando.** Les permite ver cómo trabajas y aclarar dudas antes de escribirte o pedir una **cotización**. Llegan con mejor información y con más confianza.
 
 ## Un uso distinto para cada tipo de negocio
 
@@ -48,7 +48,7 @@ Una diseñadora de interiores puede mostrar un proyecto y explicar las decisione
 
 ## ¿Sigue vigente en 2026?
 
-Sí. En 2026, Google sigue recomendando contenido útil, original y basado en experiencia, incluso para sus funciones de búsqueda con IA. Así lo plantea en su documentación para desarrolladores. Es decir, el contenido hecho por alguien que de verdad conoce el tema sigue teniendo lugar.
+Sí. En 2026, Google sigue recomendando **contenido útil, original y basado en experiencia**, incluso para sus funciones de **búsqueda con IA**. Así lo plantea en su documentación para desarrolladores. Es decir, el contenido hecho por alguien que de verdad conoce el tema sigue teniendo lugar.
 
 ## ¿Y qué esperar en 2027?
 
@@ -62,7 +62,7 @@ Un caso con fotos, costos o resultados que puedas compartir aporta algo que un r
 
 ## Cómo ayuda al SEO y cómo se conecta con una venta
 
-SEO, dicho en simple: que te encuentren cuando buscan algo que tú puedes resolver. Cada artículo le da a tu sitio una oportunidad de aparecer para una búsqueda específica.
+**SEO**, dicho en simple: que te encuentren cuando buscan algo que tú puedes resolver. Cada artículo le da a tu sitio una oportunidad de aparecer para una búsqueda específica.
 
 Volvamos al ejemplo del inventario:
 
@@ -82,6 +82,6 @@ Eso me llevó a probar en mi propio blog un flujo desde Telegram: editar el text
 
 ## ¿Te haría sentido un blog en tu negocio?
 
-¿Ya tienes una página web y te gustaría que también te ayudara a conseguir clientes? Escríbeme por WhatsApp. Cuéntame qué vendes y qué suelen preguntarte antes de contratarte. Podemos ver si un blog tiene sentido para tu negocio y con qué temas podrías empezar.
+¿Ya tienes una **página web** y te gustaría que también te ayudara a conseguir clientes? Escríbeme por WhatsApp. Cuéntame qué vendes y qué suelen preguntarte antes de contratarte. Podemos ver si un blog tiene sentido para tu negocio y con qué temas podrías empezar.
 
-**Quiero hablar sobre mi blog**
+<span style="display:inline-block;background-color:#16a34a;color:#ffffff;font-weight:bold;padding:12px 24px;border-radius:6px;">Quiero hablar sobre mi blog</span>
