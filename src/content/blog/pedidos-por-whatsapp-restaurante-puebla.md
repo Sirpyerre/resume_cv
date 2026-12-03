@@ -54,6 +54,6 @@ Lo puedes ver en un ejemplo que preparé, La Casa Poblana: eliges platillos del 
 
 Solo necesitas que el pedido llegue completo desde el primer mensaje. Eso te ahorra llamadas para confirmar, errores en cocina y clientes esperando porque su pedido se perdió entre chats.
 
-Si quieres ver cómo se vería con tu menú, platicamos 15 minutos. Te enseño el demo con tus platillos y te digo si una página así te sirve o si necesitas algo más grande. Sin compromiso, aquí en Puebla.
+Llámame para una consulta gratuita. Si esto no es lo que necesitas ahora, explora mis servicios; podemos platicar.
 
-Pedro Rojas — pedrorojas.lat [http://pedrorojas.lat/contact](http://pedrorojas.lat/contact)
+Pedro Rojas — [Contáctame, estoy para ayudar](http://pedrorojas.lat/contact)
