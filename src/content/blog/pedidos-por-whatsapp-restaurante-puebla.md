@@ -48,12 +48,12 @@ Eso no es una app de repartos, ni un sistema de inventario, ni un cobro en líne
 
 Lo puedes ver en un ejemplo que preparé, La Casa Poblana: eliges platillos del menú y el mensaje llega completo, sin tener que copiar y pegar nada.
 
+![Captura del resumen de un pedido en la página demo: notas del cliente, el mensaje de WhatsApp con flan, refresco, tacos árabes, envío a domicilio y total de $200, y un botón verde para enviar el pedido por WhatsApp](/images/posts/pedidos-por-whatsapp-restaurante-puebla-2.jpg)
+
 ## Si esto te suena familiar, no necesitas cambiar todo tu restaurante
 
 Solo necesitas que el pedido llegue completo desde el primer mensaje. Eso te ahorra llamadas para confirmar, errores en cocina y clientes esperando porque su pedido se perdió entre chats.
 
 Si quieres ver cómo se vería con tu menú, platicamos 15 minutos. Te enseño el demo con tus platillos y te digo si una página así te sirve o si necesitas algo más grande. Sin compromiso, aquí en Puebla.
 
-Pedro Rojas — pedrorojas.lat
-
-![Captura del resumen de un pedido en la página demo: notas del cliente, el mensaje de WhatsApp con flan, refresco, tacos árabes, envío a domicilio y total de $200, y un botón verde para enviar el pedido por WhatsApp](/images/posts/pedidos-por-whatsapp-restaurante-puebla-2.jpg)
+Pedro Rojas — pedrorojas.lat [http://pedrorojas.lat/contact](http://pedrorojas.lat/contact)
