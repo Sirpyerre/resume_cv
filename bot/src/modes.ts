@@ -48,15 +48,15 @@ export function resolveMode(raw: string): ModeDecision & { command: Command | nu
 
 export const MODE_ANNOUNCEMENT: Record<Mode, string> = {
   writer: "Voy a redactar el artículo a partir de tus ideas. (Si ya es un texto final, usa /editar.)",
-  editor: "Voy a conservar tu texto tal cual y solo sugerir título, descripción, etiquetas y ajustes. (Para que lo redacte yo, usa /redactar.)",
+  editor: "Voy a conservar tu texto tal cual y solo sugerir título y descripción. (Para que lo redacte yo, usa /redactar.)",
 }
 
 export const START_MESSAGE =
-  "Hola. Así funciona:\n\n" +
+  "¡Hola! Así funciona:\n\n" +
   "• Envíame tus ideas o un texto, y fotos, álbumes o enlaces de YouTube. Todo se acumula en el mismo post, en el orden en que lo mandes.\n" +
   "• Cuando termines, escribe /listo y preparo el borrador.\n" +
   "• /cancelar descarta lo acumulado.\n" +
-  "• /redactar → yo escribo el artículo a partir de tus ideas. /editar → conservo tu texto y solo sugiero metadatos.\n" +
+  "• /redactar → yo escribo el artículo a partir de tus ideas. /editar → conservo tu texto tal cual.\n" +
   "• Tras /listo puedes empezar el siguiente post de inmediato.\n\n" +
   "Nada se publica sin que apruebes el borrador."
 

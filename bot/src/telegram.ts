@@ -23,6 +23,19 @@ export async function sendMessage(
   if (!res.ok) throw new TelegramError(`Telegram respondio ${res.status}`)
 }
 
+/** Muestra "escribiendo…" en el chat (dura ~5 s). Nunca falla: es solo cosmetico. */
+export async function sendChatAction(token: string, chatId: number, action = "typing"): Promise<void> {
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, action }),
+    })
+  } catch {
+    // ignorado a proposito
+  }
+}
+
 /** Tope por imagen que se sube al repo. Las fotos de Telegram pesan ~100-800 KB. */
 export const MAX_IMAGE_BYTES = 2.5 * 1024 * 1024
 

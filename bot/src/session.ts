@@ -128,7 +128,8 @@ function classify(s: Session, raw: string): Classified {
   const text = (command ? rest : raw).trim()
   if (!text) return { text: null, modeSet, ignored: modeSet ? undefined : "empty" }
   const forced = modeSet !== undefined
-  if (!forced && (isBotChatter(text) || (s.segments.length === 0 && isTooShort(text)))) {
+  // En modo edicion toda instruccion cuenta ("Mas corto", "Quita la foto"): no es charla con el bot.
+  if (!forced && s.editPr === undefined && (isBotChatter(text) || (s.segments.length === 0 && isTooShort(text)))) {
     return { text: null, ignored: "small_talk" }
   }
   return { text, modeSet }
@@ -259,7 +260,7 @@ export function applyOp(
         return { session: current, result: { kind: "blocked", reason: "album_pending", counts: cs } }
       }
       const compiled = compile(current)
-      if (wordsOf(compiled.text) < MIN_WORDS_TO_CLOSE) {
+      if (current.editPr === undefined && wordsOf(compiled.text) < MIN_WORDS_TO_CLOSE) {
         return { session: current, result: { kind: "blocked", reason: "insufficient", counts: cs } }
       }
       return {
