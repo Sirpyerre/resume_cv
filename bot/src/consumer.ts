@@ -16,7 +16,7 @@ import {
 import { listExistingSlugs, publishDraft, type PublishDeps, type PublishResult } from "./publish.ts"
 import { wordsOf, type Counts, type Op, type OpResult } from "./session.ts"
 import { applyEdit, approvePost, loadBotPull, rejectPost, type EditResult } from "./pr-actions.ts"
-import { answerCallbackQuery, clearKeyboard, downloadPhoto, sendMessage, TelegramError, toBase64 } from "./telegram.ts"
+import { answerCallbackQuery, clearKeyboard, downloadPhoto, sendChatAction, sendMessage, TelegramError, toBase64 } from "./telegram.ts"
 import { extractYoutubeIds } from "./youtube.ts"
 
 export { ALBUM_WAIT_SECONDS }
@@ -83,6 +83,17 @@ import * as M from "./messages.ts"
 const progress = (c: Counts) => `Llevas ${c.texts} texto(s) y ${c.photos} foto(s).`
 const HOW_TO_FINISH = "Escribe /listo cuando termines (o /cancelar para descartar)."
 const photoLimitNote = `Solo caben ${MAX_PHOTOS_PER_POST} fotos por post; las demás no se usarán.`
+
+/** Mantiene "escribiendo…" visible mientras dura una tarea larga (Telegram lo apaga a los ~5 s). */
+async function withTyping<T>(env: ConsumerEnv, chatId: number, task: () => Promise<T>): Promise<T> {
+  void sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId)
+  const timer = setInterval(() => void sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId), 4000)
+  try {
+    return await task()
+  } finally {
+    clearInterval(timer)
+  }
+}
 
 type CallbackQuery = { id?: string; data?: string; message?: { message_id?: number; chat?: { id?: number } } }
 
@@ -247,7 +258,7 @@ async function handleCallback(cq: CallbackQuery, env: ConsumerEnv): Promise<void
   if (typeof chatId !== "number" || !cq.id) return
   const m = /^(approve|edit|reject):(\d+)$/.exec(cq.data ?? "")
   // Responder siempre al boton: quita el "cargando" de Telegram.
-  await answerCallbackQuery(env.TELEGRAM_BOT_TOKEN, cq.id, m ? undefined : "Acción no reconocida")
+  await answerCallbackQuery(env.TELEGRAM_BOT_TOKEN, cq.id, !m ? "Acción no reconocida" : m[1] === "approve" ? "Publicando…" : undefined)
   if (!m) return
 
   const action = m[1] as "approve" | "edit" | "reject"
@@ -264,7 +275,7 @@ async function handleCallback(cq: CallbackQuery, env: ConsumerEnv): Promise<void
     }
 
     if (action === "approve") {
-      const r = await approvePost(deps.gh, pr, siteUrlFor(env))
+      const r = await withTyping(env, chatId, () => approvePost(deps.gh, pr, siteUrlFor(env)))
       if (r.kind === "inactive") {
         await dropKeyboard()
         await say(env, chatId, inactive)
@@ -311,16 +322,18 @@ async function runEdit(chatId: number, env: ConsumerEnv, pr: number, text: strin
     if (!deps) throw new GithubError("GitHub no está configurado")
     await say(env, chatId, M.editReceived())
     const ai = env.ai ?? createAiClient({ ...env, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY! })
-    const r: EditResult = await applyEdit({
-      gh: deps.gh,
-      pr,
-      text,
-      photos,
-      download: getDownload(env),
-      ai,
-      models: resolveModels(env),
-      netlifySite: deps.netlifySite,
-    })
+    const r: EditResult = await withTyping(env, chatId, () =>
+      applyEdit({
+        gh: deps.gh,
+        pr,
+        text,
+        photos,
+        download: getDownload(env),
+        ai,
+        models: resolveModels(env),
+        netlifySite: deps.netlifySite,
+      }),
+    )
     if (r.kind === "inactive") {
       await say(env, chatId, M.MSG.inactive)
     } else if (r.kind === "unchanged") {
@@ -427,8 +440,17 @@ export async function createDraft(input: DraftInput, env: ConsumerEnv): Promise<
 
   if (!env.ANTHROPIC_API_KEY && !env.ai) return false
 
-  let stage: "borrador" | "PR" = "borrador"
+  let stage = "borrador" as "borrador" | "PR"
   try {
+    return await withTyping(env, input.chatId, () => buildAndSend())
+  } catch (e) {
+    // Sin rethrow: reintentar la cola duplicaria mensajes y gasto de IA.
+    reportError(e)
+    await say(env, input.chatId, M.failed(stage === "PR" ? "guardar el borrador" : "preparar el borrador")).catch(() => {})
+    return false
+  }
+
+  async function buildAndSend(): Promise<boolean> {
     const ai = env.ai ?? createAiClient({ ...env, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY! })
     const deps = makePublishDeps(env)
     const existingSlugs = deps ? await listExistingSlugs(deps.gh) : new Set<string>()
@@ -455,10 +477,5 @@ export async function createDraft(input: DraftInput, env: ConsumerEnv): Promise<
       link_preview_options: { is_disabled: true },
     })
     return true
-  } catch (e) {
-    // Sin rethrow: reintentar la cola duplicaria mensajes y gasto de IA.
-    reportError(e)
-    await say(env, input.chatId, M.failed(stage === "PR" ? "guardar el borrador" : "preparar el borrador")).catch(() => {})
-    return false
   }
 }

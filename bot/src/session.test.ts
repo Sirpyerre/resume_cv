@@ -305,3 +305,12 @@ test("mensajes distintos con distinto message_id si se agregan; sin message_id n
   const r = b.apply({ type: "close" })
   assert.equal(r.kind === "closed" && r.text.split("\n\n").length, 4)
 })
+
+test("modo edicion: instrucciones cortas cuentan y /listo las aplica", () => {
+  const b = box()
+  b.apply({ type: "edit-start", pr: 7 })
+  assert.equal(b.apply({ type: "text", text: "Más corto", mid: 1 }).kind, "added")
+  const r = b.apply({ type: "close" })
+  assert.equal(r.kind, "closed")
+  assert.equal((r as { text: string }).text, "Más corto")
+})

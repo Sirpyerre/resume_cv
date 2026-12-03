@@ -27,10 +27,12 @@ function setup() {
   const sent: Sent[] = []
   const queued: { message: Job; delaySeconds?: number }[] = []
   const other: { method: string; body: any }[] = []
+  const actions: any[] = []
   const real = globalThis.fetch
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body))
-    if (String(url).endsWith("/sendMessage")) sent.push(body)
+    if (String(url).endsWith("/sendChatAction")) actions.push(body)
+    else if (String(url).endsWith("/sendMessage")) sent.push(body)
     else other.push({ method: String(url).split("/").pop()!, body })
     return new Response("{}")
   }) as typeof fetch
@@ -46,6 +48,7 @@ function setup() {
     },
   }
   return {
+    actions,
     env,
     sent,
     other,
@@ -591,6 +594,7 @@ test("Aprobar: fusiona, confirma con la URL final, quita los botones y responde 
   assert.deepEqual(t.other.map((o) => o.method), ["answerCallbackQuery", "editMessageReplyMarkup"])
   assert.equal(t.other[0].body.callback_query_id, "cb1")
   assert.deepEqual(t.other[1].body.reply_markup, { inline_keyboard: [] })
+  assert.ok(t.actions.length >= 1 && t.actions[0].action === "typing", "muestra 'escribiendo…' mientras publica")
 })
 
 test("Aprobar con datos por confirmar: no publica, los lista y deja los botones", async () => {
