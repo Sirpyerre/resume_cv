@@ -16,7 +16,7 @@ import {
 import { listExistingSlugs, publishDraft, type PublishDeps, type PublishResult } from "./publish.ts"
 import { wordsOf, type Counts, type Op, type OpResult } from "./session.ts"
 import { applyEdit, approvePost, loadBotPull, rejectPost, type EditResult } from "./pr-actions.ts"
-import { answerCallbackQuery, clearKeyboard, downloadPhoto, sendMessage, TelegramError, toBase64 } from "./telegram.ts"
+import { answerCallbackQuery, clearKeyboard, downloadPhoto, sendChatAction, sendMessage, TelegramError, toBase64 } from "./telegram.ts"
 import { extractYoutubeIds } from "./youtube.ts"
 
 export { ALBUM_WAIT_SECONDS }
@@ -78,9 +78,22 @@ export async function handleJob(job: Job, env: ConsumerEnv): Promise<void> {
 const say = (env: ConsumerEnv, chatId: number, text: string, extra?: Record<string, unknown>) =>
   sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, text, extra)
 
+import * as M from "./messages.ts"
+
 const progress = (c: Counts) => `Llevas ${c.texts} texto(s) y ${c.photos} foto(s).`
 const HOW_TO_FINISH = "Escribe /listo cuando termines (o /cancelar para descartar)."
 const photoLimitNote = `Solo caben ${MAX_PHOTOS_PER_POST} fotos por post; las demás no se usarán.`
+
+/** Mantiene "escribiendo…" visible mientras dura una tarea larga (Telegram lo apaga a los ~5 s). */
+async function withTyping<T>(env: ConsumerEnv, chatId: number, task: () => Promise<T>): Promise<T> {
+  void sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId)
+  const timer = setInterval(() => void sendChatAction(env.TELEGRAM_BOT_TOKEN, chatId), 4000)
+  try {
+    return await task()
+  } finally {
+    clearInterval(timer)
+  }
+}
 
 type CallbackQuery = { id?: string; data?: string; message?: { message_id?: number; chat?: { id?: number } } }
 
@@ -147,7 +160,7 @@ async function acknowledge(env: ConsumerEnv, chatId: number, r: OpResult): Promi
         env,
         chatId,
         r.reason === "too_long"
-          ? "La sesión ya tiene mucho material. Escribe /listo para generar el borrador (o /cancelar)."
+          ? M.MSG.tooLong
           : r.reason === "empty"
             ? REJECT_MESSAGES.empty
             : SMALL_TALK_REPLY,
@@ -166,7 +179,7 @@ async function cancelSession(chatId: number, env: ConsumerEnv): Promise<void> {
   const r = await sessionFor(env, chatId).apply({ type: "cancel" })
   if (r.kind !== "cancelled") return
   if (r.editPr !== undefined) {
-    await say(env, chatId, `Salí del modo edición del PR #${r.editPr}; no cambié nada.`)
+    await say(env, chatId, M.editCancelled())
     return
   }
   const n = r.counts.texts + r.counts.photos
@@ -174,15 +187,15 @@ async function cancelSession(chatId: number, env: ConsumerEnv): Promise<void> {
     env,
     chatId,
     n === 0
-      ? "No había nada acumulado. Ya puedes empezar un post nuevo."
-      : `Descarté ${r.counts.texts} texto(s) y ${r.counts.photos} foto(s). Ya puedes empezar un post nuevo.`,
+      ? M.nothingToDiscard()
+      : M.discarded(r.counts.texts, r.counts.photos),
   )
 }
 
 /** /listo: cierra la sesion (queda una nueva y vacia) y genera el borrador. */
 async function closeSession(chatId: number, env: ConsumerEnv): Promise<void> {
   if (!env.ANTHROPIC_API_KEY && !env.ai) {
-    await say(env, chatId, "Todavía no tengo la IA configurada, así que no puedo generar borradores. Lo acumulado se conserva.")
+    await say(env, chatId, M.MSG.noAi)
     return
   }
   const session = sessionFor(env, chatId)
@@ -191,10 +204,10 @@ async function closeSession(chatId: number, env: ConsumerEnv): Promise<void> {
   if (r.kind === "blocked") {
     const msg =
       r.reason === "empty"
-        ? "No hay nada acumulado todavía. Envíame tus ideas o un texto (y fotos) y luego escribe /listo."
+        ? M.MSG.noMaterial
         : r.reason === "album_pending"
-          ? "Aún están llegando las fotos de un álbum. Espera unos segundos y escribe /listo otra vez."
-          : `Necesito un poco más de texto para armar el borrador (tienes ${r.counts.words} palabra(s) y ${r.counts.photos} foto(s)). Envíame tus ideas y escribe /listo otra vez.`
+          ? M.MSG.albumPending
+          : M.tooLittleText(r.counts.words, r.counts.photos)
     await say(env, chatId, msg)
     return
   }
@@ -222,8 +235,8 @@ async function closeSession(chatId: number, env: ConsumerEnv): Promise<void> {
     env,
     chatId,
     back.kind === "restored"
-      ? "Tu material sigue guardado: escribe /listo para reintentar (o /cancelar para descartarlo)."
-      : "No pude restaurar tu material porque ya empezaste otro post. Reenvíalo cuando quieras.",
+      ? M.MSG.restored
+      : M.MSG.notRestored,
   )
 }
 
@@ -233,10 +246,10 @@ const getDownload = (env: ConsumerEnv) =>
 const siteUrlFor = (env: ConsumerEnv) =>
   env.SITE_URL || (env.NETLIFY_SITE ? `https://${env.NETLIFY_SITE}.netlify.app` : "")
 
-const knownMessage = (e: unknown) =>
-  e instanceof AiError || e instanceof DraftError || e instanceof GithubError || e instanceof TelegramError
-    ? e.message
-    : "Ocurrió un error inesperado."
+/** El detalle tecnico va a los logs; al chat solo llega un mensaje simple. */
+const reportError = (e: unknown) => {
+  console.error("bot error:", e)
+}
 
 /** Botones Aprobar / Editar / Rechazar. Solo llegan de usuarios autorizados (lo filtra el webhook). */
 async function handleCallback(cq: CallbackQuery, env: ConsumerEnv): Promise<void> {
@@ -245,41 +258,32 @@ async function handleCallback(cq: CallbackQuery, env: ConsumerEnv): Promise<void
   if (typeof chatId !== "number" || !cq.id) return
   const m = /^(approve|edit|reject):(\d+)$/.exec(cq.data ?? "")
   // Responder siempre al boton: quita el "cargando" de Telegram.
-  await answerCallbackQuery(env.TELEGRAM_BOT_TOKEN, cq.id, m ? undefined : "Acción no reconocida")
+  await answerCallbackQuery(env.TELEGRAM_BOT_TOKEN, cq.id, !m ? "Acción no reconocida" : m[1] === "approve" ? "Publicando…" : undefined)
   if (!m) return
 
   const action = m[1] as "approve" | "edit" | "reject"
   const pr = Number(m[2])
   const verb = { approve: "publicar", edit: "editar", reject: "rechazar" }[action]
-  const inactive = "Ese borrador ya no está activo (ya se publicó o se rechazó), así que no hice nada."
+  const inactive = M.MSG.inactive
   const dropKeyboard = () => (messageId ? clearKeyboard(env.TELEGRAM_BOT_TOKEN, chatId, messageId) : Promise.resolve())
 
   try {
     const deps = makePublishDeps(env)
     if (!deps) {
-      await say(env, chatId, "GitHub no está configurado, así que no puedo gestionar borradores.")
+      await say(env, chatId, M.MSG.noGithub)
       return
     }
 
     if (action === "approve") {
-      const r = await approvePost(deps.gh, pr, siteUrlFor(env))
+      const r = await withTyping(env, chatId, () => approvePost(deps.gh, pr, siteUrlFor(env)))
       if (r.kind === "inactive") {
         await dropKeyboard()
         await say(env, chatId, inactive)
       } else if (r.kind === "blocked") {
-        await say(
-          env,
-          chatId,
-          `No lo publiqué: aún hay ${r.marks.length} dato(s) por confirmar en el borrador:\n${r.marks.slice(0, 10).map((x) => `• ${x}`).join("\n")}\n\nPulsa Editar y dime el dato correcto (o pide quitar esa frase).`,
-        )
+        await say(env, chatId, M.blockedByMarks(r.marks))
       } else {
         await dropKeyboard()
-        await say(
-          env,
-          chatId,
-          `Publicado: fusioné el PR #${pr}. Netlify está construyendo el sitio (tarda 1-2 min).\n${r.url}\n\n${NEXT_POST}`,
-          { link_preview_options: { is_disabled: true } },
-        )
+        await say(env, chatId, M.published(r.url), { link_preview_options: { is_disabled: true } })
       }
       return
     }
@@ -287,7 +291,7 @@ async function handleCallback(cq: CallbackQuery, env: ConsumerEnv): Promise<void
     if (action === "reject") {
       const r = await rejectPost(deps.gh, pr)
       await dropKeyboard()
-      await say(env, chatId, r.kind === "inactive" ? inactive : `Rechazado: cerré el PR #${pr} y no se publicó nada.`)
+      await say(env, chatId, r.kind === "inactive" ? inactive : M.rejected())
       return
     }
 
@@ -302,11 +306,12 @@ async function handleCallback(cq: CallbackQuery, env: ConsumerEnv): Promise<void
       env,
       chatId,
       r.kind === "edit-blocked"
-        ? `Tienes un post en curso (${r.counts.texts} texto(s) y ${r.counts.photos} foto(s)). Termínalo con /listo o descártalo con /cancelar antes de editar.`
-        : `Modo edición del PR #${pr}. Dime qué cambiar (texto y, si quieres, fotos nuevas) y escribe /listo para aplicarlo. /cancelar sale sin cambios.`,
+        ? M.editBlocked(r.counts.texts, r.counts.photos)
+        : M.editMode(),
     )
   } catch (e) {
-    await say(env, chatId, `No pude ${verb}: ${knownMessage(e)}`).catch(() => {})
+    reportError(e)
+    await say(env, chatId, M.failed(verb)).catch(() => {})
   }
 }
 
@@ -315,57 +320,43 @@ async function runEdit(chatId: number, env: ConsumerEnv, pr: number, text: strin
   try {
     const deps = makePublishDeps(env)
     if (!deps) throw new GithubError("GitHub no está configurado")
-    await say(env, chatId, `Recibido. Voy a aplicar tus cambios al PR #${pr}.`)
+    await say(env, chatId, M.editReceived())
     const ai = env.ai ?? createAiClient({ ...env, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY! })
-    const r: EditResult = await applyEdit({
-      gh: deps.gh,
-      pr,
-      text,
-      photos,
-      download: getDownload(env),
-      ai,
-      models: resolveModels(env),
-      netlifySite: deps.netlifySite,
-    })
+    const r: EditResult = await withTyping(env, chatId, () =>
+      applyEdit({
+        gh: deps.gh,
+        pr,
+        text,
+        photos,
+        download: getDownload(env),
+        ai,
+        models: resolveModels(env),
+        netlifySite: deps.netlifySite,
+      }),
+    )
     if (r.kind === "inactive") {
-      await say(env, chatId, "Ese borrador ya no está activo (ya se publicó o se rechazó), así que no hice nada.")
+      await say(env, chatId, M.MSG.inactive)
     } else if (r.kind === "unchanged") {
-      await say(env, chatId, "No encontré cambios que aplicar: el borrador queda igual. Dime con más detalle qué quieres modificar.")
+      await say(env, chatId, M.MSG.unchanged)
     } else {
-      const lines = [
-        `Cambios aplicados al PR #${r.prNumber}:`,
-        r.prUrl,
-        `Vista previa (se reconstruye en 1-2 min): ${r.previewUrl}`,
-      ]
-      if (r.pendingMarks.length > 0) {
-        lines.push("", `Aún hay ${r.pendingMarks.length} dato(s) por confirmar (no podrás aprobar hasta resolverlos):`, ...r.pendingMarks.slice(0, 10).map((x) => `• ${x}`))
-      } else {
-        lines.push("", "Ya no quedan datos por confirmar: puedes aprobar.")
-      }
-      if (r.unusedPhotos.length > 0) lines.push("", `Fotos que no usé: ${r.unusedPhotos.join(", ")}`)
-      await say(env, chatId, lines.join("\n").slice(0, 3900), {
+      await say(env, chatId, M.editApplied(r.previewUrl, r.pendingMarks, r.unusedPhotos).slice(0, 3900), {
         reply_markup: prKeyboard(r.prNumber),
         link_preview_options: { is_disabled: true },
       })
     }
     return true
   } catch (e) {
-    await say(env, chatId, `No pude aplicar los cambios: ${knownMessage(e)}`).catch(() => {})
+    reportError(e)
+    await say(env, chatId, M.failed("aplicar los cambios")).catch(() => {})
     return false
   }
 }
 
 function summaryDetails(d: Draft): string[] {
   const fm = d.frontmatter
-  const lines = [
-    `Título: ${fm.title}`,
-    `Slug: ${fm.slug}`,
-    `Descripción (${fm.description.length} car.): ${fm.description}`,
-    `Categorías: ${fm.categories.join(", ")}`,
-    `Etiquetas: ${fm.tags.join(", ")}`,
-  ]
+  const lines = [`Título: ${fm.title}`, `Descripción: ${fm.description}`]
   if (d.pendingMarks.length > 0) {
-    lines.push("", `Datos por confirmar (${d.pendingMarks.length}):`, ...d.pendingMarks.slice(0, 10).map((m) => `• ${m}`))
+    lines.push("", `Falta confirmar (${d.pendingMarks.length}):`, ...d.pendingMarks.slice(0, 10).map((m) => `• ${m}`))
   }
   if (d.foreignFigures.length > 0) {
     lines.push("", `Cifras que no estaban en tu mensaje (revísalas): ${d.foreignFigures.slice(0, 10).join(", ")}`)
@@ -376,24 +367,19 @@ function summaryDetails(d: Draft): string[] {
   return lines
 }
 
-const NEXT_POST = "Ya puedes empezar el siguiente post: lo que envíes ahora se acumula en uno nuevo."
+const NEXT_POST = M.MSG.nextPost
 
 /** Resumen cuando no hay GitHub configurado (sin PR). */
 export function formatDraftSummary(d: Draft): string {
-  return ["Borrador generado (todavía sin PR):", ...summaryDetails(d), "", NEXT_POST].join("\n").slice(0, 3900)
+  return ["Borrador preparado (aún sin vista previa):", ...summaryDetails(d), "", NEXT_POST].join("\n").slice(0, 3900)
 }
 
 /** Mensaje con los enlaces del PR y la vista previa. */
 export function formatPrMessage(d: Draft, r: PublishResult): string {
-  const lines = [
-    "Borrador listo para revisar:",
-    `PR #${r.prNumber}: ${r.prUrl}`,
-    `Vista previa (tarda 1-2 min en construirse): ${r.previewUrl}`,
-  ]
-  if (r.isDraftPr) lines.push("El PR quedó como borrador porque hay datos por confirmar.")
+  const lines = M.draftReady(r.previewUrl, r.isDraftPr)
   lines.push("", ...summaryDetails(d))
   if (r.unusedPhotos.length > 0) {
-    lines.push("", `Fotos que no usé (sin portada ni lugar en el texto): ${r.unusedPhotos.join(", ")}`)
+    lines.push("", `Fotos que no usé: ${r.unusedPhotos.join(", ")}`)
   }
   lines.push("", NEXT_POST)
   return lines.join("\n").slice(0, 3900)
@@ -447,15 +433,24 @@ export async function createDraft(input: DraftInput, env: ConsumerEnv): Promise<
   const parts = [
     words > 0 ? `${words} palabras` : "sin texto",
     `${photos.length} foto(s)`,
-    `${youtubeIds.length} video(s) de YouTube`,
+    `${youtubeIds.length} video(s)`,
   ]
   const limitNote = dropped > 0 ? ` Solo uso las primeras ${MAX_PHOTOS_PER_POST} fotos; descarté ${dropped}.` : ""
-  await say(env, input.chatId, `Recibido (${parts.join(", ")}). ${MODE_ANNOUNCEMENT[mode]}${limitNote}`)
+  await say(env, input.chatId, M.received(parts, MODE_ANNOUNCEMENT[mode], limitNote))
 
   if (!env.ANTHROPIC_API_KEY && !env.ai) return false
 
-  let stage: "borrador" | "PR" = "borrador"
+  let stage = "borrador" as "borrador" | "PR"
   try {
+    return await withTyping(env, input.chatId, () => buildAndSend())
+  } catch (e) {
+    // Sin rethrow: reintentar la cola duplicaria mensajes y gasto de IA.
+    reportError(e)
+    await say(env, input.chatId, M.failed(stage === "PR" ? "guardar el borrador" : "preparar el borrador")).catch(() => {})
+    return false
+  }
+
+  async function buildAndSend(): Promise<boolean> {
     const ai = env.ai ?? createAiClient({ ...env, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY! })
     const deps = makePublishDeps(env)
     const existingSlugs = deps ? await listExistingSlugs(deps.gh) : new Set<string>()
@@ -482,12 +477,5 @@ export async function createDraft(input: DraftInput, env: ConsumerEnv): Promise<
       link_preview_options: { is_disabled: true },
     })
     return true
-  } catch (e) {
-    // Sin rethrow: reintentar la cola duplicaria mensajes y gasto de IA.
-    const known = e instanceof AiError || e instanceof DraftError || e instanceof GithubError || e instanceof TelegramError
-    const msg = known ? e.message : "Ocurrió un error inesperado."
-    const prefix = stage === "PR" ? "No pude crear el PR" : "No pude generar el borrador"
-    await say(env, input.chatId, `${prefix}: ${msg}`).catch(() => {})
-    return false
   }
 }

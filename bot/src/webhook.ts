@@ -47,7 +47,7 @@ export async function handleWebhook(request: Request, env: WebhookEnv): Promise<
         await sendMessage(
           env.TELEGRAM_BOT_TOKEN,
           chatId,
-          `Llegaste al limite de ${rate.limit} mensajes por hora. Pauso el procesamiento; intenta de nuevo en un rato.`,
+          `Llegaste al límite de ${rate.limit} mensajes por hora. Intenta de nuevo en un rato.`,
         ).catch(() => {})
       }
       return EMPTY_OK()
