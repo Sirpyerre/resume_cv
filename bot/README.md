@@ -21,6 +21,13 @@ Hay una **sesion de captura siempre abierta** por chat:
 | `/redactar` / `/editar` | Fija el modo del post (la IA escribe a partir de tus ideas / conserva tu texto y solo sugiere metadatos). |
 | `/start` | Guia de uso. `/start <texto>` agrega ese texto. |
 
+## Textos del bot
+
+Lo que el bot escribe en el chat esta pensado para personas no tecnicas: sin
+PR, GitHub, Netlify ni slug, breve y en tono amigable. Los textos nuevos viven en
+`src/messages.ts`; un test falla si aparece jerga. El detalle tecnico de los
+errores va solo a los logs del Worker.
+
 ## Botones del PR
 
 Cada borrador llega con **Aprobar / Editar / Rechazar**; el numero de PR va en el

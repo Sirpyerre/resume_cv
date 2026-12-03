@@ -238,7 +238,7 @@ test("/cancelar descarta lo acumulado", async () => {
   assert.match(t.last().text, /Descarté 1 texto\(s\) y 1 foto\(s\)/)
   await send(t, env, say("/listo"))
   t.restore()
-  assert.match(t.last().text, /No hay nada acumulado/)
+  assert.match(t.last().text, /Todavía no hay nada|No había nada acumulado/)
   assert.equal(requests.length, 0)
 })
 
@@ -247,7 +247,7 @@ test("/listo sin material o con poco texto: avisa y conserva lo acumulado", asyn
   const { ai, requests } = fakeAi()
   const env = { ...t.env, ai }
   await send(t, env, say("/listo"))
-  assert.match(t.last().text, /No hay nada acumulado/)
+  assert.match(t.last().text, /Todavía no hay nada|No había nada acumulado/)
   await send(t, env, { photo: photo("p1") }, say("/listo"))
   assert.match(t.last().text, /Necesito un poco más de texto/)
   assert.equal(requests.length, 0)
@@ -339,8 +339,8 @@ test("con GitHub: crea el PR y manda enlaces, vista previa y botones", async () 
   await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), say("/listo"))
   t.restore()
   const last = t.last()
-  assert.match(last.text, /Borrador listo para revisar/)
-  assert.match(last.text, /https:\/\/github\.com\/o\/r\/pull\/42/)
+  assert.match(last.text, /Borrador listo/)
+  assert.doesNotMatch(last.text, /github|PR #/i)
   assert.match(last.text, /deploy-preview-42--mi-sitio\.netlify\.app\/blog\/titulo-de-prueba\//)
   assert.deepEqual(last.reply_markup, prKeyboard(42))
   assert.deepEqual(
@@ -356,7 +356,7 @@ test("con datos por confirmar el PR queda como borrador y el chat lo dice", asyn
   await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), say("/listo"))
   t.restore()
   assert.equal(g.calls.find((c) => c.path === "/pulls")!.body.draft, true)
-  assert.match(t.last().text, /quedó como borrador/)
+  assert.match(t.last().text, /falta confirmar/i)
 })
 
 test("slug repetido con un archivo o una rama pendiente: se genera uno distinto", async () => {
@@ -399,14 +399,14 @@ test("falla de la IA: se avisa, no se crea PR y el material vuelve a la sesion",
   const env = { ...t.env, ai, publishDeps: g.publishDeps }
   await send(t, env, say(IDEAS), { photo: photo("p1") }, say("/listo"))
   const texts = t.sent.map((m) => m.text)
-  assert.ok(texts.some((x) => /No pude generar el borrador: .*529/.test(x)))
+  assert.ok(texts.some((x) => /No pude preparar el borrador/.test(x)))
   assert.match(t.last().text, /sigue guardado/)
   assert.ok(!g.calls.some((c) => c.method !== "GET"), "ninguna escritura en GitHub")
 
   fail = false
   await send(t, env, say("/listo"))
   t.restore()
-  assert.match(t.last().text, /Borrador listo para revisar/)
+  assert.match(t.last().text, /Borrador listo/)
 })
 
 test("falla de GitHub: mensaje claro, sin token, rama limpiada y material restaurado", async () => {
@@ -416,7 +416,7 @@ test("falla de GitHub: mensaje claro, sin token, rama limpiada y material restau
   await send(t, { ...t.env, ai, publishDeps: g.publishDeps }, say(IDEAS), say("/listo"))
   t.restore()
   const all = t.sent.map((m) => m.text).join("\n")
-  assert.match(all, /No pude crear el PR/)
+  assert.match(all, /No pude guardar el borrador/)
   assert.ok(!all.includes(FAKE_TOKEN))
   assert.ok(g.calls.some((c) => c.method === "DELETE"), "la rama se limpia")
   assert.match(t.last().text, /sigue guardado/)
@@ -435,7 +435,7 @@ test("falla de descarga de foto: se avisa y no se escribe nada en GitHub", async
   await send(t, { ...t.env, ai, publishDeps: deps }, say(IDEAS), { photo: photo("p1") }, say("/listo"))
   t.restore()
   // La descarga ocurre antes de llamar a la IA: si falla, no se gasta IA ni se escribe en GitHub.
-  assert.ok(t.sent.some((m) => /No pude generar el borrador: No se pudo descargar la foto/.test(m.text)))
+  assert.ok(t.sent.some((m) => /No pude preparar el borrador/.test(m.text)))
   assert.ok(!g.calls.some((c) => c.method !== "GET"))
 })
 
@@ -448,7 +448,7 @@ test("si ya empezaste otro post mientras fallaba el anterior, no se mezclan: avi
   })
   await send(t, { ...t.env, ai }, say(IDEAS), say("/listo"))
   t.restore()
-  assert.match(t.last().text, /No pude restaurar tu material/)
+  assert.match(t.last().text, /No pude recuperar tu material/)
   assert.equal(t.sessionStore.get(CHAT)?.segments.length, 1, "el post nuevo queda intacto")
 })
 
@@ -460,7 +460,7 @@ test("error inesperado: mensaje generico que no expone el detalle", async () => 
   await send(t, { ...t.env, ai }, say(IDEAS), say("/listo"))
   t.restore()
   const all = t.sent.map((m) => m.text).join("\n")
-  assert.match(all, /error inesperado/)
+  assert.match(all, /No pude preparar el borrador/)
   assert.ok(!all.includes("sk-ant"))
 })
 
@@ -469,7 +469,7 @@ test("token de GitHub sin repo o sitio: error de configuracion claro y material 
   const { ai } = fakeAi()
   await send(t, { ...t.env, ai, GITHUB_TOKEN: "x" }, say(IDEAS), say("/listo"))
   t.restore()
-  assert.ok(t.sent.some((m) => /GITHUB_REPO o NETLIFY_SITE/.test(m.text)))
+  assert.ok(t.sent.some((m) => /No pude preparar el borrador/.test(m.text)))
   assert.match(t.last().text, /sigue guardado/)
 })
 
@@ -585,7 +585,7 @@ test("Aprobar: fusiona, confirma con la URL final, quita los botones y responde 
   const g = withPr("Cuerpo limpio.")
   await handleJob(cb("approve:7"), { ...t.env, publishDeps: g.publishDeps, SITE_URL: SITE })
   t.restore()
-  assert.match(t.last().text, /Publicado: fusioné el PR #7/)
+  assert.match(t.last().text, /¡Publicado!/)
   assert.match(t.last().text, /https:\/\/pedrorojas\.lat\/blog\/mi-post\//)
   assert.ok(g.calls.some((c) => c.method === "PUT" && c.path === "/pulls/7/merge"))
   assert.deepEqual(t.other.map((o) => o.method), ["answerCallbackQuery", "editMessageReplyMarkup"])
@@ -598,7 +598,7 @@ test("Aprobar con datos por confirmar: no publica, los lista y deja los botones"
   const g = withPr("Cuesta [CONFIRMAR: precio].", { draft: true })
   await handleJob(cb("approve:7"), { ...t.env, publishDeps: g.publishDeps, SITE_URL: SITE })
   t.restore()
-  assert.match(t.last().text, /No lo publiqué: aún hay 1 dato\(s\) por confirmar/)
+  assert.match(t.last().text, /falta confirmar 1 dato/)
   assert.match(t.last().text, /\[CONFIRMAR: precio\]/)
   assert.match(t.last().text, /Editar/)
   assert.ok(!g.calls.some((c) => c.method === "PUT"))
@@ -636,7 +636,7 @@ test("Rechazar: cierra el PR, borra la rama y no publica nada", async () => {
   const g = withPr("x")
   await handleJob(cb("reject:7"), { ...t.env, publishDeps: g.publishDeps })
   t.restore()
-  assert.match(t.last().text, /Rechazado: cerré el PR #7 y no se publicó nada/)
+  assert.match(t.last().text, /Descartado\. No se publicó nada/)
   assert.ok(g.calls.some((c) => c.method === "PATCH" && c.body?.state === "closed"))
   assert.ok(!g.calls.some((c) => c.method === "PUT"))
 })
@@ -657,7 +657,7 @@ test("sin GitHub configurado los botones avisan", async () => {
   const t = setup()
   await handleJob(cb("approve:7"), t.env)
   t.restore()
-  assert.match(t.last().text, /GitHub no está configurado/)
+  assert.match(t.last().text, /no está configurada la publicación/)
 })
 
 test("error de GitHub al pulsar: se responde al boton primero y el mensaje no filtra el token", async () => {
@@ -667,7 +667,7 @@ test("error de GitHub al pulsar: se responde al boton primero y el mensaje no fi
   await handleJob(cb("approve:7"), { ...t.env, publishDeps })
   t.restore()
   assert.equal(t.other[0].method, "answerCallbackQuery")
-  assert.match(t.last().text, /No pude publicar: GitHub respondió 500/)
+  assert.match(t.last().text, /No pude publicar/)
   assert.ok(!t.last().text.includes(FAKE_TOKEN))
 })
 
@@ -679,15 +679,15 @@ test("Editar: abre el modo edicion; los mensajes siguientes son los cambios y /l
   const env = { ...t.env, ai, publishDeps: g.publishDeps, SITE_URL: SITE }
 
   await handleJob(cb("edit:7"), env)
-  assert.match(t.last().text, /Modo edición del PR #7/)
+  assert.match(t.last().text, /qué quieres cambiar/)
   assert.equal(t.sessionStore.get(CHAT)?.editPr, 7)
 
   await send(t, env, say("Agrega un parrafo al final que diga que se agrego esto."), say("/listo"))
-  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /aplicar tus cambios al PR #7/)
+  assert.match(t.sent.find((m) => m.text.startsWith("Recibido"))!.text, /Aplicando tus cambios/)
   const last = t.last()
-  assert.match(last.text, /Cambios aplicados al PR #7/)
+  assert.match(last.text, /apliqué tus cambios/)
   assert.match(last.text, /deploy-preview-7--mi-sitio\.netlify\.app\/blog\/mi-post\//)
-  assert.match(last.text, /Ya no quedan datos por confirmar/)
+  assert.match(last.text, /No falta nada por confirmar/)
   assert.deepEqual(last.reply_markup, prKeyboard(7))
   assert.equal(requests.length, 1)
   assert.equal(t.sessionStore.get(CHAT) ?? null, null, "la sesion vuelve a quedar libre")
@@ -734,7 +734,7 @@ test("/cancelar en modo edicion sale sin cambiar nada", async () => {
   await handleJob(cb("edit:7"), env)
   await send(t, env, say("/cancelar"))
   t.restore()
-  assert.match(t.last().text, /Salí del modo edición del PR #7/)
+  assert.match(t.last().text, /salí de la edición/)
   assert.equal(t.sessionStore.get(CHAT) ?? null, null)
   assert.ok(!g.calls.some((c) => c.method !== "GET"))
 })
@@ -750,7 +750,7 @@ test("si falla la IA al editar: se avisa, no se escribe y el material sigue en m
   const env = { ...t.env, ai, publishDeps: g.publishDeps, SITE_URL: SITE }
   await handleJob(cb("edit:7"), env)
   await send(t, env, say("Cambia el parrafo por otro distinto."), say("/listo"))
-  assert.ok(t.sent.some((m) => /No pude aplicar los cambios: .*529/.test(m.text)))
+  assert.ok(t.sent.some((m) => /No pude aplicar los cambios/.test(m.text)))
   assert.match(t.last().text, /sigue guardado/)
   assert.ok(!g.calls.some((c) => c.method !== "GET"))
   assert.equal(t.sessionStore.get(CHAT)?.editPr, 7, "sigue en modo edicion")
@@ -758,7 +758,7 @@ test("si falla la IA al editar: se avisa, no se escribe y el material sigue en m
   fail = false
   await send(t, env, say("/listo"))
   t.restore()
-  assert.match(t.last().text, /Cambios aplicados al PR #7/)
+  assert.match(t.last().text, /apliqué tus cambios/)
 })
 
 // ---------------------------------------------------------------- ciclo completo
@@ -769,12 +769,12 @@ test("ciclo completo: Aprobar se bloquea por [CONFIRMAR], Editar lo resuelve y A
   const env = { ...t.env, ai, publishDeps: g.publishDeps, SITE_URL: SITE }
 
   await handleJob(cb("approve:7"), env)
-  assert.match(t.last().text, /No lo publiqué/)
+  assert.match(t.last().text, /Aún no lo publico/)
   assert.ok(!g.calls.some((c) => c.method === "PUT"))
 
   await handleJob(cb("edit:7"), env)
   await send(t, env, say("El precio es 100 pesos, ponlo en lugar de la marca."), say("/listo"))
-  assert.match(t.last().text, /Ya no quedan datos por confirmar/)
+  assert.match(t.last().text, /No falta nada por confirmar/)
 
   // El commit del bot es lo que ahora hay en la rama.
   const posted = g.calls.find((c) => c.path === "/git/trees")!.body.tree[0].content as string
@@ -783,7 +783,20 @@ test("ciclo completo: Aprobar se bloquea por [CONFIRMAR], Editar lo resuelve y A
 
   await handleJob(cb("approve:7", "cb9"), env)
   t.restore()
-  assert.match(t.last().text, /Publicado: fusioné el PR #7/)
+  assert.match(t.last().text, /¡Publicado!/)
   assert.ok(g.calls.some((c) => c.method === "PUT" && c.path === "/pulls/7/merge"))
   assert.ok(g.calls.some((c) => c.path === "https://api.github.com/graphql"), "el PR en borrador se marca listo antes de fusionar")
+})
+
+test("los mensajes al usuario no usan jerga tecnica", async () => {
+  const M = await import("./messages.ts")
+  const texts = [
+    ...Object.values(M.MSG),
+    M.rateLimited(5), M.editCancelled(), M.nothingToDiscard(), M.discarded(1, 1), M.tooLittleText(3, 0),
+    M.editBlocked(1, 1), M.editMode(), M.editReceived(), M.published("https://x.test/"), M.rejected(),
+    M.blockedByMarks(["a"]), M.failed("publicar"), M.editApplied("https://x.test/", ["a"], []),
+    ...M.draftReady("https://x.test/", true), START_MESSAGE,
+  ]
+  const banned = /\b(PR|pull request|github|netlify|deploy|merge|slug|frontmatter|commit|rama)\b|fusion/i
+  for (const t of texts) assert.doesNotMatch(t, banned, t)
 })
