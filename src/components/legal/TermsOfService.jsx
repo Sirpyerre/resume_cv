@@ -60,6 +60,21 @@ export default function TermsOfService({ language = "es" }) {
                     ]
                 },
                 {
+                    title: "Alcance de los Servicios: Qué Incluye y Qué No",
+                    content: "Para evitar confusiones, estas son las reglas generales. La propuesta de cada proyecto las detalla y prevalece sobre este resumen.",
+                    list: [
+                        "Hosting administrado: alojamiento del sitio o sistema en una plataforma cloud que el prestador elige según el proyecto, para el tráfico normal de un negocio local. No es un servidor dedicado, VPS propio ni infraestructura a medida (AWS EC2, Kubernetes, contenedores), ni incluye recursos ilimitados. Esas necesidades se cotizan por separado",
+                        "Web que vende: incluye hosting administrado y soporte durante el primer mes posterior a la entrega. Después, el hosting forma parte del Soporte mensual o el cliente se lleva el sitio a un proveedor que pague directamente",
+                        "Soporte mensual: hosting administrado, respaldos, actualizaciones de seguridad, monitoreo, 2 horas de cambios al mes (no acumulables) y respuesta en 48 horas hábiles. Las horas adicionales y cualquier trabajo mayor se cotizan antes de realizarse",
+                        "No incluido salvo acuerdo escrito: funciones nuevas, rediseños, migraciones, limpieza de sitios comprometidos, redacción de textos, fotografía, logotipos, publicidad pagada y administración de redes sociales",
+                        "Costos de terceros a cargo del cliente: dominio, correo con dominio propio, licencias o plugins de pago y cargos del proveedor cloud si se superan los límites de su plan. Se avisan antes de contratarse",
+                        "Propiedad: dominio, cuentas y accesos quedan a nombre del cliente. El contenido y diseño entregados son del cliente una vez liquidado el proyecto",
+                        "Cambios fuera del alcance acordado: se cotizan por escrito antes de realizarse y afectan los tiempos de entrega",
+                        "Contenido del cliente: los tiempos de entrega empiezan cuando el cliente entrega textos, imágenes y accesos necesarios",
+                        "Disponibilidad: se procura la mayor estabilidad posible, pero el servicio depende de proveedores externos y no se garantiza disponibilidad ininterrumpida"
+                    ]
+                },
+                {
                     title: "Política de Pagos",
                     content: "Los términos de pago específicos se establecerán en el contrato de servicios individual. Generalmente, los proyectos requieren:",
                     list: [
@@ -173,6 +188,21 @@ export default function TermsOfService({ language = "es" }) {
                         "A formal proposal is prepared with definitive scope, timeline, and costs",
                         "Once the proposal is accepted, a specific service contract is signed",
                         "The formal contract will prevail over these general terms"
+                    ]
+                },
+                {
+                    title: "Scope of Services: What Is and Is Not Included",
+                    content: "To avoid confusion, these are the general rules. Each project's proposal details them and prevails over this summary.",
+                    list: [
+                        "Managed hosting: hosting of the website or system on a cloud platform chosen by the provider for the project, sized for the normal traffic of a local business. It is not a dedicated server, your own VPS, or custom infrastructure (AWS EC2, Kubernetes, containers), and it does not include unlimited resources. Those needs are quoted separately",
+                        "Website that sells: includes managed hosting and support for the first month after delivery. Afterwards, hosting is part of Monthly support, or the client moves the site to a provider they pay directly",
+                        "Monthly support: managed hosting, backups, security updates, monitoring, 2 hours of changes per month (non-cumulative), and a reply within 48 business hours. Extra hours and any larger work are quoted before being done",
+                        "Not included unless agreed in writing: new features, redesigns, migrations, cleanup of compromised sites, copywriting, photography, logos, paid advertising, and social media management",
+                        "Third-party costs paid by the client: domain, email at your own domain, paid licenses or plugins, and cloud provider charges if plan limits are exceeded. The client is told before anything is contracted",
+                        "Ownership: domain, accounts, and access are set up in the client's name. Delivered content and design belong to the client once the project is paid",
+                        "Changes outside the agreed scope: quoted in writing before being done and affect delivery times",
+                        "Client content: delivery times start when the client provides the required copy, images, and access",
+                        "Availability: the highest possible stability is pursued, but the service depends on external providers and uninterrupted availability is not guaranteed"
                     ]
                 },
                 {
