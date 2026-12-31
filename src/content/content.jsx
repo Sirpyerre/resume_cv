@@ -23,7 +23,7 @@ export const content = {
       webName: "Website that sells",
       webDesc: `Site + WhatsApp + Google Business. From ${price.web} MXN.`,
       supportName: "Monthly support",
-      supportDesc: `Hosting, backups, and changes. From ${price.supportWeb} MXN/month.`,
+      supportDesc: `Managed hosting, backups, and changes. From ${price.supportWeb} MXN/month.`,
       whatsappQuestion: "Questions before deciding?",
       whatsappText: "Message me today and I will reply the same day.",
       whatsappCta: "Message me on WhatsApp",
@@ -80,7 +80,7 @@ export const content = {
             "Google Business Profile set up",
             "Contact form",
             "Basic SEO and fast loading",
-            "1 month of support"
+            "1 month of support and hosting included"
           ],
           ideal: "For businesses and professionals who want to be found and contacted."
         },
@@ -89,16 +89,16 @@ export const content = {
           price: `From ${price.supportWeb} MXN/month (website)`,
           priceAlt: `${price.supportSystemFrom} to ${price.supportSystemTo} MXN/month (system)`,
           time: "Recurring",
-          description: "I make sure everything keeps running: hosting, backups, updates, and 2 hours of changes per month.",
+          description: "I make sure everything keeps running: managed hosting, backups, updates, and 2 hours of changes per month.",
           href: "/en/services/website-maintenance/",
           cta: "I want peace of mind",
           ctaMessage: "Hi, I would like information about monthly support for my website or system.",
           features: [
-            "Hosting and backups",
+            "Managed hosting and backups",
             "Security updates",
             "2 hours of changes per month",
             "Performance monitoring",
-            "Priority technical support"
+            "Priority support (reply within 48 business hours)"
           ],
           ideal: "For anyone who does not want to worry about the technical side."
         }
@@ -235,7 +235,7 @@ export const content = {
         },
         {
           question: "What does Website that sells include?",
-          answer: "It includes: modern responsive design (works on mobile and desktop), 3–5 professional pages, WhatsApp integration, Google Business Profile set up, a contact form, basic SEO optimization so Google can find you, secure cloud hosting, and 1 month of free technical support."
+          answer: "It includes: modern responsive design (works on mobile and desktop), 3–5 professional pages, WhatsApp integration, Google Business Profile set up, a contact form, basic SEO optimization so Google can find you, managed hosting and 1 month of free technical support (hosting included for that first month; afterwards it is part of Monthly support)."
         },
         {
           question: "Do you work with businesses outside Puebla?",
@@ -244,6 +244,38 @@ export const content = {
         {
           question: "Do I need technical knowledge to hire you?",
           answer: "Not at all. You just need to know what your business needs — I take care of everything technical. I'll guide you through every step in plain language, no tech jargon."
+        },
+        {
+          question: "What does \"hosting included\" mean?",
+          answer: "It is managed hosting: I publish and maintain your site on a cloud platform I choose for the project (for example Cloudflare, DigitalOcean, or another provider suited to the project), sized for the normal traffic of a local business. It is not a dedicated server or your own VPS, nor custom infrastructure (AWS EC2, Kubernetes, or containers), nor unlimited resources. If your project needs something like that, it is quoted separately."
+        },
+        {
+          question: "How long is hosting included with Website that sells?",
+          answer: "The first month after delivery, together with the month of support. After that you have two options: sign up for Monthly support (which includes managed hosting) or move the site to a provider you pay directly; I hand over the access and help with the move."
+        },
+        {
+          question: "What does hosting cover and what does it not?",
+          answer: "It covers: publishing the site, SSL certificate, backups, and basic monitoring. It does not cover: the domain (renewed yearly under your account), email at your domain, paid licenses or plugins, or provider charges if your site exceeds its plan limits. You pay those third-party costs directly and I always tell you beforehand."
+        },
+        {
+          question: "Who owns the domain, accounts, and content?",
+          answer: "You do. The domain, hosting accounts, and access are set up in your name, and the delivered content, design, and copy are yours once the project is paid. If you leave Monthly support, I hand over backups and access so you can take everything with you."
+        },
+        {
+          question: "What does Monthly support include and not include?",
+          answer: "It includes: managed hosting, backups, security updates, performance monitoring, 2 hours of changes per month (they do not roll over), and priority attention: I reply within 48 business hours. It does not include: new features, redesigns, migrations, cleaning up a hacked site, ad campaigns, or third-party costs (domain, email, licenses). If something needs more than 2 hours, I quote it before doing it."
+        },
+        {
+          question: "Why does support for a system cost more than for a website?",
+          answer: "A system has users, a database, reports, and integrations to look after. The price ranges from $3,000 to $4,500 MXN/month depending on the number of users and complexity. The cloud cost the system consumes (server, database, storage) is paid by the client directly to the provider and defined in the proposal."
+        },
+        {
+          question: "What is not included in any service?",
+          answer: "Copywriting, photography and logo design (if you do not have them, we discuss it beforehand), paid ad campaigns, social media management, support for your office computers or network, and any work outside the proposal's scope. If you need it, it is quoted separately."
+        },
+        {
+          question: "Can I cancel Monthly support?",
+          answer: "Yes, with 30 days notice. You pay each month in advance and there is no penalty. When it ends I hand over backups and access."
         }
       ]
     },
@@ -293,7 +325,7 @@ export const content = {
       webName: "Web que vende",
       webDesc: `Sitio + WhatsApp + Google Business. Desde ${price.web} MXN.`,
       supportName: "Soporte mensual",
-      supportDesc: `Hosting, respaldos y cambios. Desde ${price.supportWeb} MXN/mes.`,
+      supportDesc: `Hosting administrado, respaldos y cambios. Desde ${price.supportWeb} MXN/mes.`,
       whatsappQuestion: "¿Dudas antes de decidir?",
       whatsappText: "Escríbeme hoy y te respondo el mismo día.",
       whatsappCta: "Escríbeme por WhatsApp",
@@ -350,7 +382,7 @@ export const content = {
             "Google Business Profile configurado",
             "Formulario de contacto",
             "SEO básico y carga rápida",
-            "1 mes de soporte"
+            "1 mes de soporte y hosting incluidos"
           ],
           ideal: "Para negocios y profesionales que quieren que los encuentren y los contacten."
         },
@@ -359,16 +391,16 @@ export const content = {
           price: `Desde ${price.supportWeb} MXN/mes (web)`,
           priceAlt: `${price.supportSystemFrom} a ${price.supportSystemTo} MXN/mes (sistema)`,
           time: "Recurrente",
-          description: "Yo me encargo de que todo siga funcionando: hosting, respaldos, actualizaciones y 2 horas de cambios al mes.",
+          description: "Yo me encargo de que todo siga funcionando: hosting administrado, respaldos, actualizaciones y 2 horas de cambios al mes.",
           href: "/services/mantenimiento-web/",
           cta: "Quiero estar tranquilo",
           ctaMessage: "Hola, quiero información sobre el soporte mensual para mi sitio o sistema.",
           features: [
-            "Hosting y respaldos",
+            "Hosting administrado y respaldos",
             "Actualizaciones de seguridad",
             "2 horas de cambios al mes",
             "Monitoreo de rendimiento",
-            "Soporte técnico prioritario"
+            "Soporte prioritario (respuesta en 48 horas hábiles)"
           ],
           ideal: "Para quien no quiere preocuparse por la parte técnica."
         }
@@ -505,7 +537,7 @@ export const content = {
         },
         {
           question: "¿Qué incluye Web que vende?",
-          answer: "Incluye: diseño responsivo moderno (funciona en móvil y escritorio), 3–5 páginas profesionales, integración con WhatsApp, Google Business Profile configurado, formulario de contacto, optimización SEO básica para que Google te encuentre, alojamiento en la nube seguro y 1 mes de soporte técnico gratuito."
+          answer: "Incluye: diseño responsivo moderno (funciona en móvil y escritorio), 3–5 páginas profesionales, integración con WhatsApp, Google Business Profile configurado, formulario de contacto, optimización SEO básica para que Google te encuentre, hosting administrado y 1 mes de soporte técnico gratuito (el hosting va incluido ese primer mes; después forma parte del Soporte mensual)."
         },
         {
           question: "¿Trabajas con negocios fuera de Puebla?",
@@ -514,6 +546,38 @@ export const content = {
         {
           question: "¿Necesito saber de tecnología para contratar tus servicios?",
           answer: "Para nada. Solo necesitas saber qué necesita tu negocio — yo me encargo de todo lo técnico. Te guío en cada paso con lenguaje claro, sin tecnicismos."
+        },
+        {
+          question: "¿Qué significa \"hosting incluido\"?",
+          answer: "Es hosting administrado: yo publico y mantengo tu sitio en una plataforma cloud que elijo según el proyecto (por ejemplo Cloudflare, DigitalOcean u otro proveedor según el tipo de proyecto), pensado para el tráfico normal de un negocio local. No es un servidor dedicado ni un VPS propio, tampoco infraestructura a medida (AWS EC2, Kubernetes o contenedores) ni recursos ilimitados. Si tu proyecto necesita algo así, se cotiza por separado."
+        },
+        {
+          question: "¿Cuánto dura el hosting incluido en Web que vende?",
+          answer: "El primer mes después de la entrega, junto con el mes de soporte. Después tienes dos opciones: contratar el Soporte mensual (que incluye el hosting administrado) o llevarte el sitio a un proveedor que tú pagues directamente; te entrego los accesos y te ayudo con el cambio."
+        },
+        {
+          question: "¿Qué cubre el hosting y qué no?",
+          answer: "Cubre: publicar el sitio, certificado SSL, respaldos y monitoreo básico. No cubre: dominio (se renueva cada año con tu cuenta), correos con tu dominio, licencias o plugins de pago, ni cargos del proveedor si tu sitio supera los límites de su plan. Esos costos de terceros los pagas tú directamente y siempre te aviso antes."
+        },
+        {
+          question: "¿Quién es dueño del dominio, la cuenta y el contenido?",
+          answer: "Tú. El dominio, las cuentas de hosting y los accesos quedan a tu nombre, y el contenido, diseño y textos entregados son tuyos una vez liquidado el proyecto. Si dejas el soporte mensual, te entrego respaldos y accesos para que te los lleves."
+        },
+        {
+          question: "¿Qué incluye el Soporte mensual y qué no?",
+          answer: "Incluye: hosting administrado, respaldos, actualizaciones de seguridad, monitoreo de rendimiento, 2 horas de cambios al mes (no se acumulan) y atención prioritaria: te respondo dentro de 48 horas hábiles. No incluye: funciones nuevas, rediseños, migraciones, limpieza de un sitio hackeado, campañas de publicidad, ni costos de terceros (dominio, correo, licencias). Si algo requiere más de 2 horas, te cotizo antes de hacerlo."
+        },
+        {
+          question: "¿Por qué el soporte de un sistema cuesta más que el de una web?",
+          answer: "Un sistema tiene usuarios, base de datos, reportes e integraciones que cuidar. El precio va de $3,000 a $4,500 MXN/mes según el número de usuarios y la complejidad. El costo de la nube que consume el sistema (servidor, base de datos, almacenamiento) lo paga el cliente directamente al proveedor y lo definimos en la propuesta."
+        },
+        {
+          question: "¿Qué no está incluido en ningún servicio?",
+          answer: "Redacción de textos, fotografía y logotipos (si no los tienes, lo hablamos antes), campañas de publicidad pagada, administración de redes sociales, soporte para equipos o redes de tu oficina y cualquier trabajo fuera del alcance de la propuesta. Si lo necesitas, se cotiza por separado."
+        },
+        {
+          question: "¿Puedo cancelar el soporte mensual?",
+          answer: "Sí, avisando con 30 días de anticipación. Pagas el mes por adelantado y no hay penalización. Al terminar te entrego respaldos y accesos."
         }
       ]
     },

@@ -3,7 +3,7 @@
 // Los cupos se editan a mano (ver design.md, decisión 3).
 
 export const CAMPAIGN = {
-  active: true,
+  active: false,
   utmCampaign: "noviembre_web_2026",
   totalSlots: 2,
   remainingSlots: 2,
